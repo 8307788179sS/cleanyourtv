@@ -43,6 +43,16 @@
     <string name="stats_storage">Storage %1$s free</string>
     <string name="storage_gb_whole">%1$.0f GB</string>
     <string name="storage_gb_decimal">%1$.1f GB</string>
+    <!-- my-tv fork: the stats_pill pill and its panel. -->
+    <string name="stats_pill_ram">RAM %1$d%%</string>
+    <string name="stats_pill_storage">Storage %1$d%%</string>
+    <string name="running_close_all">✕  Close all</string>
+    <string name="running_close_one">Close %1$s</string>
+    <string name="running_close_mark" translatable="false">✕</string>
+    <string name="running_empty">Sab saaf hai ✨</string>
+    <string name="running_freed">%1$s free ho gayi</string>
+    <string name="running_closed">Apps band ho gaye</string>
+    <string name="running_no_access">Usage access nahi hai, isliye list khaali hai. PC se ek baar chalaayein:\nadb shell appops set com.gathin.tvhome GET_USAGE_STATS allow</string>
     <string name="dream_name">Clock</string>
     <string name="vpn">VPN</string>
     <string name="vpn_off">VPN off</string>

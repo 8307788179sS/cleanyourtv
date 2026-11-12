@@ -113,6 +113,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private boolean rtlAppGrid;
     private static final long MINUTE_MS = 60_000L;
     private static final long STATS_MS = 10_000L;
+    /** my-tv fork: the stats pill reads every 5 s (the line under the clock then follows the same beat). */
+    private static final long STATS_PILL_MS = 5_000L;
     /**
      * 2025-01-01. TVs without a clock battery boot at the epoch (08:00 in China) and keep it until network
      * time arrives; the clock, date and greeting stay hidden before then.
@@ -222,6 +224,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private final Runnable turnTick = this::updatePanel;
     /** config.xml show_stats, overridable by a theme. Off: the line is gone and nothing is read. */
     private boolean showStats;
+    /** my-tv fork: config.xml stats_pill. Off (or top_menu): the pill is gone and nothing is read for it. */
+    private boolean statsPill;
+    private TextView btnStats;
     /** config.xml inputs_connected_only: the Inputs menu lists only connected inputs, the rest behind "More inputs". */
     private boolean inputsConnectedOnly;
     /** config.xml inputs_cec_state_only: only CEC device rows show a connection state, bare HDMI ports none. */
@@ -601,6 +606,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // The rotation runs on the clock that never jumps: setting the TV's time must not stall or stretch a turn.
         rotationStart = SystemClock.elapsedRealtime();
         showStats = cfg.showStats;
+        statsPill = cfg.statsPill && !cfg.topMenu;
         inputsConnectedOnly = cfg.inputsConnectedOnly;
         inputsCecStateOnly = cfg.inputsCecStateOnly;
         shamsi = cfg.shamsiDate;
@@ -835,6 +841,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         btnInputs = findViewById(R.id.btnInputs);
         View btnSettings = findViewById(R.id.btnSettings);
         btnInputs.setOnClickListener(v -> showInputs());
+        btnStats = findViewById(R.id.btnStats);
+        if (statsPill) {
+            btnStats.setVisibility(View.VISIBLE);
+            btnStats.setText(statsPillText(-1, -1));
+            btnStats.setOnClickListener(v -> showRunningApps());
+        }
         btnWifi.setOnClickListener(v -> openNetworkPill());
         btnVpn.setOnClickListener(v -> openVpnPill());
         btnWifi.setOnLongClickListener(v -> {
@@ -933,6 +945,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && v.getId() == rightButton;
         };
         btnInputs.setOnKeyListener(pillKeys);
+        btnStats.setOnKeyListener(pillKeys);
         btnWifi.setOnKeyListener(pillKeys);
         btnVpn.setOnKeyListener(pillKeys);
         btnSettings.setOnKeyListener(pillKeys);
@@ -940,7 +953,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         btnLibraryTop.setOnKeyListener(pillKeys);
         for (View button : topAppButtons) button.setOnKeyListener(pillKeys);
         if (advancedEffects) {
-            List<View> pills = new ArrayList<>(Arrays.asList(btnInputs, btnWifi, btnVpn, btnReorder, btnLibraryTop, btnSettings));
+            List<View> pills = new ArrayList<>(Arrays.asList(btnInputs, btnStats, btnWifi, btnVpn, btnReorder, btnLibraryTop, btnSettings));
             pills.addAll(topAppButtons);
             for (View button : pills) {
                 button.setOnFocusChangeListener((view, focused) -> view.animate()
@@ -1154,7 +1167,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             updateInputsButton();
             pillsShown = true;
         }
-        if (showStats) startStats();
+        if (showStats || statsPill) startStats();
         if (gameDay != null) gameDay.start();
         sky.update();
         wallpaperPlayer.start();
@@ -2279,14 +2292,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     // ---- optional system stats (config.xml show_stats) --------------------------------------------
 
-    /** Background reader. Started only while Home is resumed and show_stats is on. */
+    /** Background reader. Started only while Home is resumed and show_stats or stats_pill is on. */
     private HandlerThread statsThread;
     /** The current run's handler; a run whose handler is no longer this one stops (volatile: read off-thread). */
     private volatile Handler statsBg;
 
     private void startStats() {
         if (statsThread != null) return;
-        stats.setVisibility(View.VISIBLE);
+        if (showStats) stats.setVisibility(View.VISIBLE);
         cpuTotalPrev = -1;
         idlePrev = -1;
         procStatDead = false;
@@ -2300,11 +2313,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             @Override
             public void run() {
                 if (statsBg != bg) return;
-                String line = readStatsLine();
+                String line = showStats ? readStatsLine() : null;
+                long[] pill = statsPill ? readStatsPill() : null;
                 handler.post(() -> {
-                    if (showStats && stats != null && statsBg == bg) stats.setText(line);
+                    if (statsBg != bg) return;
+                    if (line != null && stats != null) stats.setText(line);
+                    if (pill != null) applyStatsPill(pill);
                 });
-                if (statsBg == bg) bg.postDelayed(this, STATS_MS);
+                if (statsBg == bg) bg.postDelayed(this, statsPill ? STATS_PILL_MS : STATS_MS);
             }
         });
     }
@@ -2438,6 +2454,230 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return null;
         }
         return MemInfo.usedOfTotalMb(lines);
+    }
+
+    // ---- my-tv fork: RAM + Storage pill (config.xml stats_pill) and its running-apps panel ----------------------
+
+    /** {RAM used %, storage used %}, each -1 when it cannot be read. Off the main thread. */
+    private long[] readStatsPill() {
+        long[] mem = memUsedOfTotalMb();
+        long ram = mem == null || mem[1] <= 0 ? -1 : Math.round(mem[0] * 100.0 / mem[1]);
+        long disk = -1;
+        try {
+            android.os.StatFs fs = new android.os.StatFs(Environment.getDataDirectory().getPath());
+            long total = fs.getTotalBytes();
+            if (total > 0) disk = Math.round((total - fs.getAvailableBytes()) * 100.0 / total);
+        } catch (IllegalArgumentException ignored) {
+            // the data partition cannot be stat'ed: leave Storage out
+        }
+        return new long[]{ram, disk};
+    }
+
+    private void applyStatsPill(long[] pill) {
+        if (!statsPill || btnStats == null) return;
+        CharSequence text = statsPillText(pill[0], pill[1]);
+        // Same text, same colours: the colour follows the number, so an unchanged string needs no relayout.
+        if (!TextUtils.equals(btnStats.getText(), text)) btnStats.setText(text);
+    }
+
+    /** "RAM 45% · Storage 6%", each part amber above 80 % and red above 90 %; -1 shows "--". */
+    private CharSequence statsPillText(long ram, long disk) {
+        android.text.SpannableStringBuilder text = new android.text.SpannableStringBuilder();
+        appendLevel(text, ram < 0 ? getString(R.string.stats_pill_ram, 0).replace("0", "--")
+                : getString(R.string.stats_pill_ram, (int) ram), ram);
+        text.append("  ·  ");
+        appendLevel(text, disk < 0 ? getString(R.string.stats_pill_storage, 0).replace("0", "--")
+                : getString(R.string.stats_pill_storage, (int) disk), disk);
+        return text;
+    }
+
+    private static void appendLevel(android.text.SpannableStringBuilder text, String part, long percent) {
+        int start = text.length();
+        text.append(part);
+        ColorStateList color = percent > 90 ? LEVEL_RED : percent > 80 ? LEVEL_AMBER : null;
+        // A TextAppearanceSpan with a colour state list keeps the focused pill readable: darker on its white face.
+        if (color != null) text.setSpan(new android.text.style.TextAppearanceSpan(null, 0, 0, color, null),
+                start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    private static final int[][] FOCUS_STATES = {{android.R.attr.state_focused}, {}};
+    private static final ColorStateList LEVEL_AMBER = new ColorStateList(FOCUS_STATES, new int[]{0xFF9A5B00, 0xFFFFB020});
+    private static final ColorStateList LEVEL_RED = new ColorStateList(FOCUS_STATES, new int[]{0xFFC62828, 0xFFFF5A4F});
+
+    /** One extra read for the pill now (after closing apps), on the stats thread; nothing when Home is paused. */
+    private void refreshStatsPillNow() {
+        Handler bg = statsBg;
+        if (bg == null || !statsPill) return;
+        bg.post(() -> {
+            long[] pill = readStatsPill();
+            handler.post(() -> {
+                if (statsBg == bg) applyStatsPill(pill);
+            });
+        });
+    }
+
+    /** MemTotal - used, in MB; -1 when /proc/meminfo cannot be read. Off the main thread. */
+    private long availableRamMb() {
+        long[] mem = memUsedOfTotalMb();
+        return mem == null ? -1 : mem[1] - mem[0];
+    }
+
+    /** OK on the stats pill: build the list off the main thread, then drop the panel under the pill. */
+    private void showRunningApps() {
+        if (openPopup != null) return;
+        String liveTv = liveTvPkg;
+        new Thread(() -> {
+            List<RunningApps.App> apps = RunningApps.list(getApplicationContext(), liveTv);
+            handler.post(() -> {
+                if (resumed && openPopup == null && !isFinishing()) openRunningPanel(apps);
+            });
+        }, "running-apps").start();
+    }
+
+    private static final int RUNNING_MAX_ROWS = 6;
+
+    private void openRunningPanel(List<RunningApps.App> apps) {
+        View panel = getLayoutInflater().inflate(R.layout.popup_running, root, false);
+        TextView closeAll = panel.findViewById(R.id.closeAll);
+        View divider = panel.findViewById(R.id.divider);
+        android.widget.ScrollView scroll = panel.findViewById(R.id.scroll);
+        LinearLayout rows = panel.findViewById(R.id.rows);
+        TextView message = panel.findViewById(R.id.message);
+        PopupWindow popup = glassPopup(panel, Math.round(340 * density));
+        popup.setOnDismissListener(() -> {
+            if (openPopup == popup) openPopup = null;
+            if (resumed && btnStats.getVisibility() == View.VISIBLE) btnStats.requestFocus();
+        });
+        Runnable empty = () -> {
+            closeAll.setVisibility(View.GONE);
+            divider.setVisibility(View.GONE);
+            scroll.setVisibility(View.GONE);
+            message.setText(R.string.running_empty);
+            message.setVisibility(View.VISIBLE);
+        };
+        if (apps == null) {
+            closeAll.setVisibility(View.GONE);
+            divider.setVisibility(View.GONE);
+            scroll.setVisibility(View.GONE);
+            message.setText(R.string.running_no_access);
+            message.setTextSize(13);
+            message.setVisibility(View.VISIBLE);
+        } else if (apps.isEmpty()) {
+            empty.run();
+        } else {
+            int corner = Math.round(8 * density);
+            for (RunningApps.App app : apps) {
+                View row = getLayoutInflater().inflate(R.layout.item_running_app, rows, false);
+                ImageView icon = row.findViewById(R.id.icon);
+                icon.setImageDrawable(app.icon);
+                icon.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View v, android.graphics.Outline o) {
+                        o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), corner);
+                    }
+                });
+                icon.setClipToOutline(true);
+                ((TextView) row.findViewById(R.id.title)).setText(app.label);
+                row.setContentDescription(getString(R.string.running_close_one, app.label));
+                row.setTag(app.pkg);
+                row.setOnClickListener(v -> closeRunningRow(rows, row, closeAll, scroll, empty));
+                rows.addView(row);
+            }
+            fitRunningScroll(scroll, rows);
+            closeAll.setOnClickListener(v -> closeAllRunning(rows, closeAll, empty));
+        }
+        boolean rtl = getResources().getBoolean(R.bool.rtl_menu_bar);
+        View anchor = btnInputs.getVisibility() == View.VISIBLE ? btnInputs : btnStats;
+        dropIn(popup, panel, anchor, rtl ? Gravity.END : Gravity.START);
+        if (closeAll.getVisibility() == View.VISIBLE) closeAll.requestFocus();
+    }
+
+    /** At most RUNNING_MAX_ROWS rows tall; the rest scroll. */
+    private void fitRunningScroll(android.widget.ScrollView scroll, LinearLayout rows) {
+        ViewGroup.LayoutParams lp = scroll.getLayoutParams();
+        int height = rows.getChildCount() > RUNNING_MAX_ROWS
+                ? Math.round(RUNNING_MAX_ROWS * 48 * density) : ViewGroup.LayoutParams.WRAP_CONTENT;
+        if (lp.height != height) {
+            lp.height = height;
+            scroll.setLayoutParams(lp);
+        }
+    }
+
+    private long runningAnimMs(long normal) {
+        return !animations || reducedMotion ? Math.min(normal, Motion.REDUCED_MS) : normal;
+    }
+
+    /** OK on a row: close that app, slide the row out and collapse its space, focus the next row. */
+    private void closeRunningRow(LinearLayout rows, View row, View closeAll, android.widget.ScrollView scroll, Runnable empty) {
+        String pkg = (String) row.getTag();
+        int index = rows.indexOfChild(row);
+        row.setOnClickListener(null);
+        row.setFocusable(false);
+        View next = index + 1 < rows.getChildCount() ? rows.getChildAt(index + 1)
+                : index > 0 ? rows.getChildAt(index - 1) : null;
+        if (next != null) next.requestFocus();
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            RunningApps.close(app, pkg);
+            SystemClock.sleep(400);   // let the kernel take the memory back before the pill reads it
+            handler.post(this::refreshStatsPillNow);
+        }, "running-close").start();
+        removeRunningRow(rows, row, 0, () -> {
+            fitRunningScroll(scroll, rows);
+            if (rows.getChildCount() == 0) empty.run();
+        });
+        if (next == null) closeAll.requestFocus();   // the last row: focus waits on Close all until the empty note
+    }
+
+    private void removeRunningRow(LinearLayout rows, View row, long delay, Runnable after) {
+        int height = row.getHeight();
+        row.animate().alpha(0f).translationX(40 * density).setStartDelay(delay)
+                .setDuration(runningAnimMs(180)).withEndAction(() -> {
+                    ValueAnimator collapse = ValueAnimator.ofInt(height, 0).setDuration(runningAnimMs(160));
+                    collapse.addUpdateListener(a -> {
+                        row.getLayoutParams().height = (int) a.getAnimatedValue();
+                        row.requestLayout();
+                    });
+                    collapse.addListener(new android.animation.AnimatorListenerAdapter() {
+                        @Override
+                        public void onAnimationEnd(android.animation.Animator animation) {
+                            rows.removeView(row);
+                            after.run();
+                        }
+                    });
+                    collapse.start();
+                }).start();
+    }
+
+    /** Close all: every listed app, rows out one after another, then "x GB free ho gayi" from RAM before and after. */
+    private void closeAllRunning(LinearLayout rows, TextView closeAll, Runnable empty) {
+        List<String> pkgs = new ArrayList<>();
+        for (int i = 0; i < rows.getChildCount(); i++) pkgs.add((String) rows.getChildAt(i).getTag());
+        closeAll.setOnClickListener(null);
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            long before = availableRamMb();
+            for (String pkg : pkgs) RunningApps.close(app, pkg);
+            SystemClock.sleep(900);
+            long after = availableRamMb();
+            handler.post(() -> {
+                long freed = before < 0 || after < 0 ? 0 : after - before;
+                String text = freed > 0 ? getString(R.string.running_freed, formatMb(freed)) : getString(R.string.running_closed);
+                Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+                refreshStatsPillNow();
+            });
+        }, "running-close-all").start();
+        int count = rows.getChildCount();
+        for (int i = 0; i < count; i++) {
+            View row = rows.getChildAt(i);
+            row.setFocusable(false);
+            boolean last = i == count - 1;
+            removeRunningRow(rows, row, runningAnimMs(40) * i, last ? empty : () -> {});
+        }
+    }
+
+    private static String formatMb(long mb) {
+        return mb >= 1024 ? String.format(Locale.getDefault(), "%.1f GB", mb / 1024.0) : mb + " MB";
     }
 
     private static String readFirstLine(String path) {

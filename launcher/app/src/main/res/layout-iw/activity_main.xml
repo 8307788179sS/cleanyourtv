@@ -388,6 +388,16 @@
                     android:drawableStart="@drawable/ic_wifi"
                     android:nextFocusDown="@+id/grid" />
 
+                <!-- my-tv fork: RAM + Storage pill (config.xml stats_pill), mirrored next to Inputs. -->
+                <TextView
+                    android:id="@+id/btnStats"
+                    style="@style/TopButton"
+                    android:visibility="gone"
+                    android:singleLine="true"
+                    android:fontFeatureSettings="tnum"
+                    android:drawableStart="@drawable/ic_chip"
+                    android:nextFocusDown="@+id/grid" />
+
                 <TextView
                     android:id="@+id/btnInputs"
                     style="@style/TopButton"

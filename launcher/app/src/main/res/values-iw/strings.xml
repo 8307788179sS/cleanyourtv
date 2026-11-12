@@ -41,6 +41,14 @@
     <string name="stats_storage">אחסון %1$s פנוי</string>
     <string name="storage_gb_whole">%1$.0f GB</string>
     <string name="storage_gb_decimal">%1$.1f GB</string>
+    <string name="stats_pill_ram">RAM %1$d%%</string>
+    <string name="stats_pill_storage">אחסון %1$d%%</string>
+    <string name="running_close_all">✕  סגירת הכל</string>
+    <string name="running_close_one">סגירת %1$s</string>
+    <string name="running_empty">הכול נקי ✨</string>
+    <string name="running_freed">שוחררו %1$s</string>
+    <string name="running_closed">האפליקציות נסגרו</string>
+    <string name="running_no_access">אין גישת שימוש, לכן הרשימה ריקה. הריצו פעם אחת מהמחשב:\nadb shell appops set com.gathin.tvhome GET_USAGE_STATS allow</string>
     <string name="dream_name">שעון</string>
     <string name="vpn">VPN</string>
     <string name="vpn_off">ה־VPN כבוי</string>
