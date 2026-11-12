@@ -3,7 +3,20 @@ package com.gathin.tvhome;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
+import android.animation.ValueAnimator;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.drawable.Drawable;
+import android.view.animation.DecelerateInterpolator;
 import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -169,7 +182,9 @@ final class ForYouCards {
         for (View v : new View[] {forYou, swipe, jarvis}) {
             v.setOnKeyListener(keys);
             v.setOnFocusChangeListener((view, f) -> {
-                view.animate().scaleX(f ? 1.04f : 1f).scaleY(f ? 1.04f : 1f).setDuration(180).start();
+                view.animate().scaleX(f ? 1.04f : 1f).scaleY(f ? 1.04f : 1f).setDuration(180).setStartDelay(0).start();
+                if (f) sheen(view);
+                if (view == swipe) fan(f);
                 // The face animates only while its card is focused: a still frame otherwise saves the CPU.
                 if (view == jarvis) {
                     if (f && host.resumed()) jarvisFace.start(); else jarvisFace.stop();
@@ -227,9 +242,22 @@ final class ForYouCards {
         allowed = show;
         boolean visible = show && any();
         if (visible && row.getVisibility() != View.VISIBLE) {
-            row.setAlpha(0f);
+            row.setAlpha(1f);
             row.setVisibility(View.VISIBLE);
-            row.animate().alpha(1f).setDuration(200).start();
+            // The cards rise into place one after another.
+            int n = 0;
+            for (int i = 0; i < row.getChildCount(); i++) {
+                View c = row.getChildAt(i);
+                if (c.getVisibility() != View.VISIBLE) continue;
+                ObjectAnimator in = ObjectAnimator.ofPropertyValuesHolder(c,
+                        PropertyValuesHolder.ofFloat(View.ALPHA, 0f, 1f),
+                        PropertyValuesHolder.ofFloat(View.TRANSLATION_Y, px(18), 0f));
+                in.setDuration(340);
+                in.setStartDelay(70L * n++);
+                in.setInterpolator(new DecelerateInterpolator(1.6f));
+                c.setAlpha(0f);
+                in.start();
+            }
         } else if (!visible && row.getVisibility() == View.VISIBLE) {
             row.animate().cancel();
             row.setVisibility(View.GONE);
@@ -277,6 +305,72 @@ final class ForYouCards {
     }
 
     // ---- view helpers ----
+
+    /** The Swipe posters spread a little further apart while the card has focus, like a hand of cards. */
+    private void fan(boolean open) {
+        float[] rot = {-9f, 9f, 0f};
+        float[] spread = {-14f, 14f, 0f};
+        for (int i = 0; i < 3; i++) {
+            stack[i].animate().rotation(open ? rot[i] * 1.6f : rot[i]).translationX(open ? px(spread[i]) : 0f)
+                    .translationY(open && i == 2 ? -px(5) : 0f).setDuration(260).setStartDelay(0)
+                    .setInterpolator(new DecelerateInterpolator(1.4f)).start();
+        }
+    }
+
+    /** One soft band of light across a card's glass when it takes focus; gone after it has passed. */
+    private void sheen(View v) {
+        if (v.getWidth() == 0) return;
+        Sheen s = new Sheen(px(22));
+        s.setBounds(0, 0, v.getWidth(), v.getHeight());
+        v.getOverlay().add(s);
+        ValueAnimator va = ValueAnimator.ofFloat(0f, 1f);
+        va.setDuration(750);
+        va.setStartDelay(90);
+        va.setInterpolator(new DecelerateInterpolator(1.2f));
+        va.addUpdateListener(an -> {
+            s.progress = (float) an.getAnimatedValue();
+            v.invalidate();
+        });
+        va.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator an) {
+                v.getOverlay().remove(s);
+            }
+        });
+        va.start();
+    }
+
+    private static final class Sheen extends Drawable {
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Path clip = new Path();
+        final float radius;
+        float progress;
+
+        Sheen(float radius) {
+            this.radius = radius;
+        }
+
+        @Override protected void onBoundsChange(Rect b) {
+            clip.reset();
+            clip.addRoundRect(new RectF(b), radius, radius, Path.Direction.CW);
+        }
+
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float band = b.width() * 0.35f;
+            float x = -band + (b.width() + 2 * band) * progress;
+            int a = (int) (0x48 * Math.sin(Math.PI * progress));   // fades in and out as it crosses
+            paint.setShader(new LinearGradient(x - band, 0, x + band, b.height() * 0.6f,
+                    new int[] {0x00FFFFFF, (a << 24) | 0xFFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+            c.save();
+            c.clipPath(clip);
+            c.drawRect(b, paint);
+            c.restore();
+        }
+
+        @Override public void setAlpha(int alpha) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
 
     private void glassCard(View v) {
         v.setBackgroundResource(R.drawable.liquid_glass_card);

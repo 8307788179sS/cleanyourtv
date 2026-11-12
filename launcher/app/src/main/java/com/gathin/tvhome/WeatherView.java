@@ -210,7 +210,7 @@ public class WeatherView extends View {
             float sunny = kind == WeatherClient.Kind.CLEAR ? 1f : 0.7f;
             c.save();
             c.rotate(staticOnly ? 12f : (t * 1.5f) % 360f, sx, sy);
-            drawBitmapAt(c, rays, sx, sy, h * 1.05f, 0.55f * sunny);
+            drawBitmapAt(c, rays, sx, sy, h * 1.05f, 0.42f * sunny);
             c.restore();
             drawBitmapAt(c, sunGlow, sx, sy, h * 0.80f * pulse, 0.60f * sunny);
             drawBitmapAt(c, sunGlow, sx, sy, h * 0.28f, 0.85f * sunny);
