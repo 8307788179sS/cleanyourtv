@@ -63,11 +63,15 @@ final class ForYouCards {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setClipChildren(false);
         row.setClipToPadding(false);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(172),
-                Gravity.TOP);
-        lp.topMargin = px(140);
-        lp.leftMargin = px(58);
-        lp.rightMargin = px(58);
+        // Room inside the row for a focused card's 4% zoom: the root clips at the row's edge, so without it the
+        // grown card loses its rounded corners. The cards themselves stay where they were.
+        int grow = px(10);
+        row.setPadding(grow, grow, grow, grow);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                px(172) + 2 * grow, Gravity.TOP);
+        lp.topMargin = px(140) - grow;
+        lp.leftMargin = px(58) - grow;
+        lp.rightMargin = px(58) - grow;
         root.addView(row, root.indexOfChild(above), lp);
 
         // For You: header and four posters with rating badges.
