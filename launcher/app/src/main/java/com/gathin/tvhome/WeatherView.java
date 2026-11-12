@@ -48,6 +48,8 @@ public class WeatherView extends View {
     private final RectF dst = new RectF();
     private Bitmap glow;    // soft white disc, tinted per use by alpha
     private Bitmap cloud;   // one soft puffy cloud
+    private Bitmap sunGlow; // warm golden disc for the sun
+    private Bitmap rays;    // soft sunbeams fanning out from the centre
 
     private long nextFlash;
     private float flashLevel;
@@ -104,6 +106,35 @@ public class WeatherView extends View {
                     new int[]{0xFFFFFFFF, 0x88FFFFFF, 0x22FFFFFF, 0x00FFFFFF},
                     new float[]{0f, 0.25f, 0.6f, 1f}, Shader.TileMode.CLAMP));
             g.drawCircle(64, 64, 64, p);
+        }
+        if (sunGlow == null) {
+            sunGlow = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setShader(new RadialGradient(64, 64, 64,
+                    new int[]{0xFFFFF4D6, 0xCCFFC860, 0x55FF9A30, 0x00FF8020},
+                    new float[]{0f, 0.18f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+            new Canvas(sunGlow).drawCircle(64, 64, 64, p);
+        }
+        if (rays == null) {
+            // Drawn small and scaled up a lot: the bilinear stretch softens the beams' edges for free.
+            rays = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
+            Canvas g = new Canvas(rays);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setShader(new RadialGradient(128, 128, 128,
+                    new int[]{0xAAFFE0A0, 0x55FFC060, 0x00FFB040}, new float[]{0.05f, 0.45f, 1f},
+                    Shader.TileMode.CLAMP));
+            android.graphics.Path wedge = new android.graphics.Path();
+            Random rr = new Random(7);
+            for (int i = 0; i < 14; i++) {
+                double a = Math.PI * 2 * i / 14 + rr.nextFloat() * 0.15;
+                double half = 0.035 + rr.nextFloat() * 0.05;
+                wedge.reset();
+                wedge.moveTo(128, 128);
+                wedge.lineTo(128 + 128 * (float) Math.cos(a - half), 128 + 128 * (float) Math.sin(a - half));
+                wedge.lineTo(128 + 128 * (float) Math.cos(a + half), 128 + 128 * (float) Math.sin(a + half));
+                wedge.close();
+                g.drawPath(wedge, p);
+            }
         }
         if (cloud == null) {
             cloud = Bitmap.createBitmap(320, 140, Bitmap.Config.ARGB_8888);
@@ -173,9 +204,16 @@ public class WeatherView extends View {
 
         // Sky light: sun glow by day, nothing extra at night (the stars carry it).
         if (day && (kind == WeatherClient.Kind.CLEAR || kind == WeatherClient.Kind.PARTLY)) {
-            float pulse = 0.85f + 0.15f * (float) Math.sin(t * 0.8f);
-            drawGlow(c, w * 0.78f, -h * 0.05f, h * 0.75f * pulse, 0.28f);
-            drawGlow(c, w * 0.78f, -h * 0.05f, h * 0.30f, 0.22f);
+            // A warm sun in the top right: slow-turning beams, a breathing golden halo and a bright core.
+            float sx = w * 0.80f, sy = -h * 0.06f;
+            float pulse = 0.9f + 0.1f * (float) Math.sin(t * 0.8f);
+            float sunny = kind == WeatherClient.Kind.CLEAR ? 1f : 0.7f;
+            c.save();
+            c.rotate(staticOnly ? 12f : (t * 1.5f) % 360f, sx, sy);
+            drawBitmapAt(c, rays, sx, sy, h * 1.05f, 0.55f * sunny);
+            c.restore();
+            drawBitmapAt(c, sunGlow, sx, sy, h * 0.80f * pulse, 0.60f * sunny);
+            drawBitmapAt(c, sunGlow, sx, sy, h * 0.28f, 0.85f * sunny);
         }
 
         // Clouds drift right and wrap.
@@ -269,6 +307,13 @@ public class WeatherView extends View {
     }
 
     private final Runnable nextFrame = this::invalidate;
+
+    private void drawBitmapAt(Canvas c, Bitmap b, float x, float y, float r, float alpha) {
+        bmp.setAlpha((int) (255 * Math.max(0f, Math.min(1f, alpha))));
+        src.set(0, 0, b.getWidth(), b.getHeight());
+        dst.set(x - r, y - r, x + r, y + r);
+        c.drawBitmap(b, src, dst, bmp);
+    }
 
     private void drawGlow(Canvas c, float x, float y, float r, float alpha) {
         bmp.setAlpha((int) (255 * Math.max(0f, Math.min(1f, alpha))));
