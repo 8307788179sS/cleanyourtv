@@ -15,8 +15,9 @@ next sunrise or sunset. Drawn in code, about one frame a second.
 - **Bottom left:** "<CITY> / 28° Clear" from Open-Meteo (no key, no account; refreshed at most every 30
   minutes while the screensaver runs and cached on the TV), and "SUNRISE / 6:23 AM", which reads SUNSET
   once the sun is up. Without a connection the last weather stays; with none ever fetched the pill hides.
-- **Top right, optional:** a "RENEWS IN" panel from a Subscriptions add-on's (`tv.subscriptions.addon`) read-only
-  rows, if that add-on is installed; hidden otherwise or when switched off.
+- **Top right, optional:** a "SUBSCRIPTIONS" panel - each installed streaming app and when it expires - read
+  from the my-tv launcher fork (`com.gathin.tvhome.renewals`) or a Subscriptions add-on
+  (`tv.subscriptions.addon`), whichever answers; hidden when neither is there or when switched off.
 - **Light on a 1 GB TV:** no images except the font, no video. One redraw a second (measured 6 ms a frame
   and near 0 % CPU on a Realtek rt2851m); a short fade when the minute changes; every three minutes the
   whole layout drifts a few pixels against burn-in.

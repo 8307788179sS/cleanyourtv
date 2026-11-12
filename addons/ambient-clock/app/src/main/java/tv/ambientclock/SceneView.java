@@ -32,7 +32,10 @@ import java.util.Random;
  */
 public class SceneView extends View {
 
-    private static final Uri RENEWALS = Uri.parse("content://tv.subscriptions.addon.data/subscriptions");
+    /** Where expiry rows come from, first that answers: the my-tv launcher, then a Subscriptions add-on. */
+    private static final Uri[] RENEWALS = {
+            Uri.parse("content://com.gathin.tvhome.renewals/subscriptions"),
+            Uri.parse("content://tv.subscriptions.addon.data/subscriptions")};
     private static final long DRIFT_EVERY_MS = 3 * 60 * 1000L;
     private static final long DRIFT_MS = 8000;
     private static final long FADE_MS = 900;
@@ -404,36 +407,37 @@ public class SceneView extends View {
     }
 
     private void drawRenewals(Canvas c, int w, int h) {
-        int rows = Math.min(4, renewals.size());
-        float pw = 520 * s, rowH = 74 * s, top = h * 0.07f, right = w * 0.94f;
-        rect.set(right - pw, top, right, top + 70 * s + rows * rowH + 14 * s);
-        glass(c, rect, 30 * s);
-        float x0 = rect.left + 30 * s;
+        // A small window: one line per streaming app - dot, name, and its countdown (or "Not set").
+        int rows = Math.min(6, renewals.size());
+        float pw = 400 * s, rowH = 44 * s, top = h * 0.07f, right = w * 0.94f;
+        rect.set(right - pw, top, right, top + 62 * s + rows * rowH + 10 * s);
+        fill.setColor(0x66080A12);                 // darker than the pills: the sun may sit behind it
+        c.drawRoundRect(rect, 26 * s, 26 * s, fill);
+        glass(c, rect, 26 * s);
+        float x0 = rect.left + 26 * s;
         text = weight(600);
-        text.setTextSize(17 * s);
+        text.setTextSize(15 * s);
         text.setLetterSpacing(0.2f);
         text.setColor(0xA6FFFFFF);
-        c.drawText("RENEWS IN", x0, top + 46 * s, text);
+        c.drawText("SUBSCRIPTIONS", x0, top + 40 * s, text);
         text.setLetterSpacing(0f);
         for (int i = 0; i < rows; i++) {
             Object[] row = renewals.get(i);
-            float y = top + 70 * s + i * rowH;
-            boolean soon = ((Long) row[3]) <= 3;
-            fill.setColor((Integer) row[1]);
-            c.drawCircle(x0 + 7 * s, y + 32 * s, 7 * s, fill);
-            text = weight(650);
-            text.setTextSize(27 * s);
-            text.setColor(Color.WHITE);
-            c.drawText((String) row[0], x0 + 30 * s, y + 30 * s, text);
-            text = weight(400);
-            text.setTextSize(19 * s);
-            text.setColor(0x99FFFFFF);
-            c.drawText((String) row[2], x0 + 30 * s, y + 58 * s, text);
-            text = weight(650);
-            text.setTextSize(27 * s);
-            text.setColor(soon ? 0xFFF5B041 : Color.WHITE);
+            float y = top + 62 * s + i * rowH + 30 * s;
+            long days = (Long) row[3];
             String cd = (String) row[4];
-            c.drawText(cd, rect.right - 30 * s - text.measureText(cd), y + 40 * s, text);
+            boolean unset = cd == null || cd.isEmpty();
+            fill.setColor((Integer) row[1]);
+            c.drawCircle(x0 + 6 * s, y - 8 * s, 6 * s, fill);
+            text = weight(600);
+            text.setTextSize(24 * s);
+            text.setColor(Color.WHITE);
+            c.drawText((String) row[0], x0 + 24 * s, y, text);
+            String right2 = unset ? "Not set" : cd;
+            text = weight(unset ? 400 : 650);
+            text.setTextSize(22 * s);
+            text.setColor(unset ? 0xCCF5B041 : days < 0 ? 0xFFFF6B6B : days <= 3 ? 0xFFF5B041 : 0xE6FFFFFF);
+            c.drawText(right2, rect.right - 26 * s - text.measureText(right2), y, text);
         }
     }
 
@@ -441,18 +445,22 @@ public class SceneView extends View {
     private void loadRenewals() {
         renewalsAt = SystemClock.uptimeMillis();
         List<Object[]> out = new ArrayList<>();
-        try (Cursor cur = getContext().getContentResolver().query(RENEWALS, null, null, null, null)) {
-            if (cur != null) {
+        for (Uri uri : RENEWALS) {
+            try (Cursor cur = getContext().getContentResolver().query(uri, null, null, null, null)) {
+                if (cur == null) continue;
                 int n = cur.getColumnIndexOrThrow("name"), col = cur.getColumnIndexOrThrow("colour"),
                         line = cur.getColumnIndexOrThrow("renews_line"), days = cur.getColumnIndexOrThrow("days_left"),
                         cd = cur.getColumnIndexOrThrow("countdown");
                 while (cur.moveToNext() && out.size() < 8) {
-                    out.add(new Object[] {cur.getString(n), cur.getInt(col), cur.getString(line), cur.getLong(days),
-                            cur.getString(cd)});
+                    String l = cur.getString(line);
+                    // The launcher's "Date set karo · OK" is a For You hint; on the screensaver just say it is not set.
+                    if (l != null && l.startsWith("Date set karo")) l = "Expiry date not set";
+                    out.add(new Object[] {cur.getString(n), cur.getInt(col), l, cur.getLong(days), cur.getString(cd)});
                 }
+                if (!out.isEmpty()) break;
+            } catch (RuntimeException ignored) {
+                // that source is not installed
             }
-        } catch (RuntimeException ignored) {
-            // no add-on, or an answer we cannot read: no panel
         }
         renewals = out;
     }

@@ -12,6 +12,8 @@
     <!-- The Subscriptions add-on's read-only rows, for the Renews in panel when it is installed. -->
     <queries>
         <package android:name="tv.subscriptions.addon" />
+        <!-- The my-tv launcher's expiry rows for installed streaming apps. -->
+        <package android:name="com.gathin.tvhome" />
     </queries>
 
     <application android:allowBackup="false" android:fullBackupContent="false"

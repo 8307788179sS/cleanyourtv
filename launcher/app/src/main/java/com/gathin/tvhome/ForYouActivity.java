@@ -46,6 +46,7 @@ public class ForYouActivity extends Activity {
     private float dp;
     private final Runnable showPending = this::applyHero;
     private Taste.Title pending;
+    private RenewalsPanel renewals;
     /** The rows, top to bottom, for deterministic Up/Down: same screen column, next row. */
     private final List<RecyclerView> rowViews = new ArrayList<>();
 
@@ -91,7 +92,7 @@ public class ForYouActivity extends Activity {
         overview.setMaxLines(2);
         overview.setEllipsize(TextUtils.TruncateAt.END);
         hero.addView(overview, wrap(10));
-        FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(px(620), ViewGroup.LayoutParams.WRAP_CONTENT);
+        FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(px(530), ViewGroup.LayoutParams.WRAP_CONTENT);
         hl.setMargins(px(64), px(40), 0, 0);
         root.addView(hero, hl);
 
@@ -106,8 +107,27 @@ public class ForYouActivity extends Activity {
         scroll.addView(rows);
         FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT);
-        sl.topMargin = px(250);
+        sl.topMargin = px(290);
         root.addView(scroll, sl);
+
+        // Subscriptions: a small glass window at the top right (installed streaming apps and when they expire).
+        renewals = new RenewalsPanel(this);
+        FrameLayout.LayoutParams rl = new FrameLayout.LayoutParams(px(250), ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
+        rl.setMargins(0, px(36), px(40), 0);
+        root.addView(renewals.view, rl);
+        renewals.view.setOnKeyListener((v, code, e) -> {
+            if (e.getAction() != android.view.KeyEvent.ACTION_DOWN) return false;
+            if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN && !rowViews.isEmpty()) {
+                RecyclerView first = rowViews.get(0);
+                View c = first.getLayoutManager() == null ? null : first.getLayoutManager().findViewByPosition(
+                        Math.max(0, ((LinearLayoutManager) first.getLayoutManager()).findFirstVisibleItemPosition()));
+                if (c != null) c.requestFocus();
+                return true;
+            }
+            return code == android.view.KeyEvent.KEYCODE_DPAD_UP || code == android.view.KeyEvent.KEYCODE_DPAD_LEFT
+                    || code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT;
+        });
 
         addRow(rows, "Top picks for you", ranked.subList(0, Math.min(20, ranked.size())));
         for (String g : taste.topGenres(mine, 4)) {
@@ -249,6 +269,10 @@ public class ForYouActivity extends Activity {
                 if (e.getAction() != android.view.KeyEvent.ACTION_DOWN) return true;
                 RecyclerView from = (RecyclerView) v.getParent();
                 int r = rowViews.indexOf(from) + (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
+                if (r < 0 && renewals != null && renewals.view.getVisibility() == View.VISIBLE) {
+                    renewals.view.requestFocus();                            // above the top row: the subscriptions window
+                    return true;
+                }
                 if (r < 0 || r >= rowViews.size()) return true;          // no row above or below: stay
                 LinearLayoutManager lmFrom = (LinearLayoutManager) from.getLayoutManager();
                 int col = from.getChildAdapterPosition(v) - lmFrom.findFirstVisibleItemPosition();
