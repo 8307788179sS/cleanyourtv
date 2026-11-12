@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Own art: a night landscape with a crescent moon and a clock, as the screensaver draws it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="160dp" android:height="90dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#0B1433" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#14214F" android:pathData="M0,90h320v90h-320z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M40,30h2v2h-2zM120,18h2v2h-2zM300,40h2v2h-2zM210,22h2v2h-2zM160,50h2v2h-2zM270,70h2v2h-2z" />
+    <path android:fillColor="#F4F6FF" android:pathData="M262,40a18,18 0,1 0,0.1 0z" />
+    <path android:fillColor="#0B1433" android:pathData="M270,36a16,16 0,1 0,0.1 0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M28,122 l0,-62 l-10,6 l0,-10 l14,-9 l8,0 l0,75z M58,72 a6,6 0,1 0,12 0 a6,6 0,1 0,-12 0z M58,108 a6,6 0,1 0,12 0 a6,6 0,1 0,-12 0z M84,60 h40 l0,9 l-22,0 l-2,16 c4,-3 9,-4 14,-4 c12,0 20,9 20,21 c0,13 -10,22 -24,22 c-11,0 -19,-5 -23,-13 l9,-5 c3,5 8,8 14,8 c8,0 13,-5 13,-12 c0,-8 -5,-12 -12,-12 c-5,0 -9,2 -12,5 l-9,-2z" />
+    <path android:fillColor="#1A2550" android:pathData="M150,130 L205,75 L225,95 L250,62 L320,120 L320,180 L150,180z" />
+    <path android:fillColor="#141E44" android:pathData="M0,118 Q60,100 120,116 T240,112 T320,118 L320,180 L0,180z" />
+    <path android:fillColor="#0A112B" android:pathData="M0,142 Q80,128 160,140 T320,136 L320,180 L0,180z" />
+    <path android:fillColor="#060B1E" android:pathData="M200,140 l10,-30 l10,30z M230,138 l8,-24 l8,24z M60,146 l9,-27 l9,27z" />
+</vector>
