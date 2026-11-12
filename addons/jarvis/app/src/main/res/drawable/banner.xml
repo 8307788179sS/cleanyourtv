@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Own art: "JARVIS / Just ask." beside a glossy sphere, as the overlay draws it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="160dp" android:height="90dp" android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#0C0E1C" android:pathData="M0,0h320v180h-320z" />
+    <path android:pathData="M242,90m-62,0a62,62 0,1 1,124 0a62,62 0,1 1,-124 0">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="242" android:centerY="90" android:gradientRadius="62"
+                android:startColor="#556F8BFF" android:endColor="#006F8BFF" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M242,90m-40,0a40,40 0,1 1,80 0a40,40 0,1 1,-80 0">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="228" android:centerY="74" android:gradientRadius="62">
+                <item android:offset="0" android:color="#FFB9C8FF" />
+                <item android:offset="0.3" android:color="#FF6F8BFF" />
+                <item android:offset="0.7" android:color="#FF4B2FB8" />
+                <item android:offset="1" android:color="#FF140A3A" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#B3FFFFFF" android:pathData="M218,70a16,9 0,1 0,32 0a16,9 0,1 0,-32 0z" />
+    <!-- JARVIS in small caps, built from simple strokes -->
+    <path android:fillColor="#00000000" android:strokeColor="#99FFFFFF" android:strokeWidth="3"
+        android:pathData="M40,52v14a5,5 0,0 1,-10 0 M48,66l6,-14l6,14 M50.5,61h7 M68,66v-14h6a4,4 0,0 1,0 8h-6 M74,60l4,6 M84,52l6,14l6,-14 M104,52v14 M122,54a5,4 0,0 0,-10 0c0,6 10,3 10,9a5,4 0,0 1,-10 0" />
+    <!-- "Just ask." as bold rounded strokes -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="6" android:strokeLineCap="round"
+        android:pathData="M44,86v26a9,9 0,0 1,-16 4 M56,98v10a6,6 0,0 0,12 0v-10 M90,100a7,4 0,0 0,-12 0c0,6 13,4 13,10a7,4 0,0 1,-13 0 M100,90v22a4,4 0,0 0,6 2 M96,98h10 M128,112v-8a7,7 0,1 0,-7 7h7 M150,100a7,4 0,0 0,-12 0c0,6 13,4 13,10a7,4 0,0 1,-13 0 M160,88v24 M171,98l-11,8l12,6 M182,112v0" />
+</vector>

@@ -1,0 +1,21 @@
+# The Anthropic SDK maps JSON with Jackson and Kotlin reflection: keep its models and Jackson's.
+-keep class com.anthropic.** { *; }
+-keep class com.fasterxml.jackson.** { *; }
+-keep class kotlin.Metadata { *; }
+-keepattributes Signature,*Annotation*,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations
+-dontwarn com.anthropic.**
+-dontwarn com.fasterxml.jackson.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn kotlin.**
+-dontwarn org.slf4j.**
+-dontwarn java.beans.**
+-dontwarn javax.annotation.**
+-dontwarn org.jetbrains.annotations.**
+-dontwarn com.google.errorprone.annotations.**
+# Optional SDK dependencies not used on Android (tracing, schema generation for typed structured outputs).
+-dontwarn com.google.auto.value.**
+-dontwarn io.opentelemetry.**
+-dontwarn com.github.victools.**
+-dontwarn java.lang.reflect.AnnotatedType
+-dontwarn java.lang.reflect.AnnotatedParameterizedType

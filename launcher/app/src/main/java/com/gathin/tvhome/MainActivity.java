@@ -198,6 +198,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private WeatherClient.Now weatherNow;
     private View continueCard;
     private String continuePkg = "";
+    /** my-tv fork: the Jarvis card's face in the top-right slot, when the Jarvis add-on is installed. */
+    private JarvisCardView jarvisFace;
+    private static final String JARVIS = "tv.jarvis";
     private boolean continueAllowed;   // shown while focus is on the dock or the card/top bar
     private TextView shamsiDate;
     /** lunar_date: the lunisolar date under the date line, and the time zone it is computed for. */
@@ -2771,6 +2774,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     private void myTvPause() {
+        if (jarvisFace != null) jarvisFace.stop();
         if (weatherClient != null) weatherClient.stop();
         if (weatherView != null) weatherView.stop();
     }
@@ -2778,6 +2782,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** Fills the card from the app's banner and when Home last opened it; hides it when the app is missing. */
     private void refreshContinueCard() {
         if (continueCard == null) return;
+        if (useJarvisFace()) {
+            setContinueVisible(continueAllowed);
+            return;
+        }
         if (continuePkg.isEmpty()) {
             continueCard.setVisibility(View.GONE);
             return;
@@ -2800,6 +2808,43 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
     }
 
+    /**
+     * The Jarvis add-on, when installed and enabled, takes the top-right slot: a taller glass card with its own
+     * animated face. Without it the slot goes back to the continue_package card (or stays empty).
+     */
+    private boolean useJarvisFace() {
+        boolean installed;
+        try {
+            installed = getPackageManager().getApplicationInfo(JARVIS, 0).enabled;
+        } catch (PackageManager.NameNotFoundException e) {
+            installed = false;
+        }
+        LinearLayout card = (LinearLayout) continueCard;
+        ViewGroup.LayoutParams lp = card.getLayoutParams();
+        if (installed) {
+            continuePkg = JARVIS;
+            if (jarvisFace == null) {
+                jarvisFace = new JarvisCardView(this);
+                for (int i = 0; i < card.getChildCount(); i++) card.getChildAt(i).setVisibility(View.GONE);
+                card.addView(jarvisFace, new LinearLayout.LayoutParams((int) (430 * density), (int) (104 * density)));
+                card.setPadding(0, 0, 0, 0);
+                lp.height = (int) (104 * density);
+                card.setLayoutParams(lp);
+            }
+            return true;
+        }
+        if (jarvisFace != null) {     // Jarvis was removed: give the slot back
+            card.removeView(jarvisFace);
+            jarvisFace = null;
+            for (int i = 0; i < card.getChildCount(); i++) card.getChildAt(i).setVisibility(View.VISIBLE);
+            card.setPadding((int) (10 * density), 0, (int) (22 * density), 0);
+            lp.height = (int) (68 * density);
+            card.setLayoutParams(lp);
+        }
+        continuePkg = getString(R.string.continue_package).trim();
+        return false;
+    }
+
     private boolean continueShown() {
         return continueCard != null && continueAllowed && continueCard.getVisibility() == View.VISIBLE;
     }
@@ -2808,6 +2853,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void setContinueVisible(boolean show) {
         continueAllowed = show;
         if (continueCard == null || continuePkg.isEmpty()) return;
+        if (jarvisFace != null) {   // animate only while the card can be seen
+            if (show && resumed) jarvisFace.start(); else jarvisFace.stop();
+        }
         if (show && continueCard.getVisibility() != View.VISIBLE) {
             continueCard.setAlpha(0f);
             continueCard.setTranslationY(-12 * density);
