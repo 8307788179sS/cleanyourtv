@@ -62,7 +62,7 @@ final class Renewals {
 
         /** "Expires 20 Nov", "Expired 3 Nov", "Date set karo". */
         String line(LocalDate today) {
-            if (expires == null) return "Date set karo  ·  OK";
+            if (expires == null) return "Expiry date not set";
             String d = expires.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH));
             if (expires.isBefore(today)) return "Expired " + d;
             return ("none".equals(cycle) ? "Expires " : "Renews ") + d;

@@ -116,18 +116,6 @@ public class ForYouActivity extends Activity {
                 Gravity.TOP | Gravity.END);
         rl.setMargins(0, px(36), px(40), 0);
         root.addView(renewals.view, rl);
-        renewals.view.setOnKeyListener((v, code, e) -> {
-            if (e.getAction() != android.view.KeyEvent.ACTION_DOWN) return false;
-            if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN && !rowViews.isEmpty()) {
-                RecyclerView first = rowViews.get(0);
-                View c = first.getLayoutManager() == null ? null : first.getLayoutManager().findViewByPosition(
-                        Math.max(0, ((LinearLayoutManager) first.getLayoutManager()).findFirstVisibleItemPosition()));
-                if (c != null) c.requestFocus();
-                return true;
-            }
-            return code == android.view.KeyEvent.KEYCODE_DPAD_UP || code == android.view.KeyEvent.KEYCODE_DPAD_LEFT
-                    || code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT;
-        });
 
         addRow(rows, "Top picks for you", ranked.subList(0, Math.min(20, ranked.size())));
         for (String g : taste.topGenres(mine, 4)) {
@@ -269,10 +257,6 @@ public class ForYouActivity extends Activity {
                 if (e.getAction() != android.view.KeyEvent.ACTION_DOWN) return true;
                 RecyclerView from = (RecyclerView) v.getParent();
                 int r = rowViews.indexOf(from) + (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
-                if (r < 0 && renewals != null && renewals.view.getVisibility() == View.VISIBLE) {
-                    renewals.view.requestFocus();                            // above the top row: the subscriptions window
-                    return true;
-                }
                 if (r < 0 || r >= rowViews.size()) return true;          // no row above or below: stay
                 LinearLayoutManager lmFrom = (LinearLayoutManager) from.getLayoutManager();
                 int col = from.getChildAdapterPosition(v) - lmFrom.findFirstVisibleItemPosition();
