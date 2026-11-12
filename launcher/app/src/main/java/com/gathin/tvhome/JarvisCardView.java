@@ -52,6 +52,17 @@ public class JarvisCardView extends View {
         running = false;
     }
 
+    /** Narrow cards (the For You row) get smaller words and sphere so they never overlap. */
+    private float scale = 1f;
+
+    @Override
+    protected void onSizeChanged(int w, int h, int ow, int oh) {
+        super.onSizeChanged(w, h, ow, oh);
+        scale = Math.max(0.6f, Math.min(1f, w / (400 * dp)));
+        big.setTextSize(30 * dp * scale);
+        small.setTextSize(13 * dp * Math.max(0.85f, scale));
+    }
+
     @Override
     protected void onDetachedFromWindow() {
         running = false;
@@ -64,10 +75,10 @@ public class JarvisCardView extends View {
         float t = SystemClock.uptimeMillis() / 1000f;
         float x = 22 * dp;
         c.drawText("JARVIS", x, 30 * dp, small);
-        c.drawText("Just ask.", x, 66 * dp, big);
+        c.drawText("Just ask.", x, (36 + 30 * scale) * dp, big);
 
         // Thin waveform under the words.
-        float x1 = w - 120 * dp, y0 = h - 22 * dp, amp = 5 * dp;
+        float x1 = w - (40 + 70 * scale) * dp, y0 = h - 22 * dp, amp = 5 * dp;
         path.reset();
         for (float px = x; px <= x1; px += 3 * dp) {
             float u = (px - x) / (x1 - x);
@@ -81,8 +92,8 @@ public class JarvisCardView extends View {
 
         // Glossy sphere on the right, softly pulsing.
         float pulse = 0.5f + 0.5f * (float) Math.sin(t * 2.0f);
-        float r = 34 * dp * (1f + 0.05f * pulse);
-        float cx = w - 64 * dp, cy = h / 2;
+        float r = 34 * dp * scale * (1f + 0.05f * pulse);
+        float cx = w - (30 + 34 * scale) * dp, cy = h * (scale < 1f ? 0.62f : 0.5f);
         sphere.setShader(new RadialGradient(cx, cy, r * 1.8f, (((int) (60 + 50 * pulse)) << 24) | 0x6E8CFF, 0x006E8CFF,
                 Shader.TileMode.CLAMP));
         c.drawCircle(cx, cy, r * 1.8f, sphere);

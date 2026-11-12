@@ -212,6 +212,17 @@
 
         <!-- tools/theme.sh writes the theme through this where the shell can't reach Android/data;
              see ThemeProvider. WRITE_SECURE_SETTINGS: the adb shell has it, ordinary apps don't. -->
+        <!-- my-tv fork, For You: the full screens, and API keys written by adb only (never readable back). -->
+        <activity android:name=".ForYouActivity" android:exported="false" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <activity android:name=".SwipeActivity" android:exported="false" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <provider
+            android:name=".SecretsProvider"
+            android:authorities="${applicationId}.secrets"
+            android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS" />
+
         <provider
             android:name=".ThemeProvider"
             android:authorities="${applicationId}.theme"

@@ -200,6 +200,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private String continuePkg = "";
     /** my-tv fork: the Jarvis card's face in the top-right slot, when the Jarvis add-on is installed. */
     private JarvisCardView jarvisFace;
+    /** my-tv fork: the For You / Swipe / Jarvis glass cards above the dock. */
+    private ForYouCards fyCards;
     private static final String JARVIS = "tv.jarvis";
     private boolean continueAllowed;   // shown while focus is on the dock or the card/top bar
     private TextView shamsiDate;
@@ -917,7 +919,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return true;
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                // my-tv fork: the Continue card sits between the pills and the dock.
+                // my-tv fork: the cards row (or the Continue card) sits between the pills and the dock.
+                if (fyCards != null && fyCards.shown()) { fyCards.focusFirst(); return true; }
                 if (continueShown()) { continueCard.requestFocus(); return true; }
                 // Back to the dock tile Up came from, not wherever the focus finder lands.
                 focusTile(singleRow ? lastFocused : lastFocused % COLUMNS);
@@ -1825,6 +1828,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     public void onTileFocused(int position, View card) {
         setContinueVisible(position < COLUMNS);   // my-tv fork
+        if (fyCards != null) {
+            fyCards.setAllowed(position < COLUMNS);
+            hero.setVisibility(fyCards.shown() ? View.INVISIBLE : View.VISIBLE);   // the row sits where the name was
+        }
         lastFocused = position;
         lastFocusedKey = adapter.keyAt(position);
         // Focus restored before the first layout (cold start): the tile has no size yet, and the glass
@@ -2482,6 +2489,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
             if (position < COLUMNS) {                      // dock row: let focus move to the top bar
+                if (fyCards != null && fyCards.shown()) { fyCards.focusForColumn(position % COLUMNS, COLUMNS); return true; }
                 if (continueShown()) { continueCard.requestFocus(); return true; }   // my-tv fork
                 return false;
             }
@@ -2711,6 +2719,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         continuePkg = getString(R.string.continue_package).trim();
         continueAllowed = true;
+        fyCards = new ForYouCards(this, (FrameLayout) findViewById(R.id.root), findViewById(R.id.glass),
+                new ForYouCards.Host() {
+                    @Override public void toDock() { focusTile(singleRow ? lastFocused : lastFocused % COLUMNS); }
+                    @Override public void toTopBar() { findViewById(R.id.btnSettings).requestFocus(); }
+                    @Override public boolean resumed() { return resumed; }
+                });
         View banner = findViewById(R.id.continueBanner);
         banner.setOutlineProvider(new android.view.ViewOutlineProvider() {
             @Override
@@ -2771,10 +2785,19 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (weatherClient != null) weatherClient.start();
         if (weatherView != null) weatherView.start();
         refreshContinueCard();
+        if (fyCards != null) {
+            fyCards.refresh();
+            hero.setVisibility(fyCards.shown() ? View.INVISIBLE : View.VISIBLE);
+            ForYou.refreshIfStale(this, () -> {
+                fyCards.refresh();
+                hero.setVisibility(fyCards.shown() ? View.INVISIBLE : View.VISIBLE);
+            });
+        }
     }
 
     private void myTvPause() {
         if (jarvisFace != null) jarvisFace.stop();
+        if (fyCards != null) fyCards.pause();
         if (weatherClient != null) weatherClient.stop();
         if (weatherView != null) weatherView.stop();
     }
@@ -2782,10 +2805,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** Fills the card from the app's banner and when Home last opened it; hides it when the app is missing. */
     private void refreshContinueCard() {
         if (continueCard == null) return;
-        if (useJarvisFace()) {
-            setContinueVisible(continueAllowed);
-            return;
-        }
         if (continuePkg.isEmpty()) {
             continueCard.setVisibility(View.GONE);
             return;
@@ -2806,43 +2825,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         } catch (PackageManager.NameNotFoundException e) {
             continueCard.setVisibility(View.GONE);
         }
-    }
-
-    /**
-     * The Jarvis add-on, when installed and enabled, takes the top-right slot: a taller glass card with its own
-     * animated face. Without it the slot goes back to the continue_package card (or stays empty).
-     */
-    private boolean useJarvisFace() {
-        boolean installed;
-        try {
-            installed = getPackageManager().getApplicationInfo(JARVIS, 0).enabled;
-        } catch (PackageManager.NameNotFoundException e) {
-            installed = false;
-        }
-        LinearLayout card = (LinearLayout) continueCard;
-        ViewGroup.LayoutParams lp = card.getLayoutParams();
-        if (installed) {
-            continuePkg = JARVIS;
-            if (jarvisFace == null) {
-                jarvisFace = new JarvisCardView(this);
-                for (int i = 0; i < card.getChildCount(); i++) card.getChildAt(i).setVisibility(View.GONE);
-                card.addView(jarvisFace, new LinearLayout.LayoutParams((int) (430 * density), (int) (104 * density)));
-                card.setPadding(0, 0, 0, 0);
-                lp.height = (int) (104 * density);
-                card.setLayoutParams(lp);
-            }
-            return true;
-        }
-        if (jarvisFace != null) {     // Jarvis was removed: give the slot back
-            card.removeView(jarvisFace);
-            jarvisFace = null;
-            for (int i = 0; i < card.getChildCount(); i++) card.getChildAt(i).setVisibility(View.VISIBLE);
-            card.setPadding((int) (10 * density), 0, (int) (22 * density), 0);
-            lp.height = (int) (68 * density);
-            card.setLayoutParams(lp);
-        }
-        continuePkg = getString(R.string.continue_package).trim();
-        return false;
     }
 
     private boolean continueShown() {
