@@ -46,7 +46,6 @@ public class ForYouActivity extends Activity {
     private float dp;
     private final Runnable showPending = this::applyHero;
     private Taste.Title pending;
-    private RenewalsPanel renewals;
     /** The rows, top to bottom, for deterministic Up/Down: same screen column, next row. */
     private final List<RecyclerView> rowViews = new ArrayList<>();
 
@@ -109,13 +108,6 @@ public class ForYouActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT);
         sl.topMargin = px(290);
         root.addView(scroll, sl);
-
-        // Subscriptions: a small glass window at the top right (installed streaming apps and when they expire).
-        renewals = new RenewalsPanel(this);
-        FrameLayout.LayoutParams rl = new FrameLayout.LayoutParams(px(250), ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP | Gravity.END);
-        rl.setMargins(0, px(36), px(40), 0);
-        root.addView(renewals.view, rl);
 
         addRow(rows, "Top picks for you", ranked.subList(0, Math.min(20, ranked.size())));
         for (String g : taste.topGenres(mine, 4)) {

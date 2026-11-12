@@ -218,11 +218,6 @@
         <activity android:name=".SwipeActivity" android:exported="false" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
         <provider
-            android:name=".RenewalsProvider"
-            android:authorities="${applicationId}.renewals"
-            android:exported="true"
-            android:writePermission="android.permission.WRITE_SECURE_SETTINGS" />
-        <provider
             android:name=".SecretsProvider"
             android:authorities="${applicationId}.secrets"
             android:exported="true"
