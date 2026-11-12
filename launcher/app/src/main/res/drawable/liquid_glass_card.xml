@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- my-tv fork: "liquid glass" slab without a blur - a dark tint for contrast, a white sheen that fades
+     downwards, a bright specular band on the top edge and a crisp rim. Focused: more light, brighter rim. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <layer-list>
+            <item>
+                <shape android:shape="rectangle">
+                    <gradient android:angle="270" android:startColor="#66FFFFFF" android:centerColor="#33FFFFFF"
+                        android:endColor="#26FFFFFF" />
+                    <corners android:radius="22dp" />
+                </shape>
+            </item>
+            <item android:bottom="34dp" android:left="2dp" android:right="2dp" android:top="2dp">
+                <shape android:shape="rectangle">
+                    <gradient android:angle="270" android:startColor="#59FFFFFF" android:endColor="#00FFFFFF" />
+                    <corners android:topLeftRadius="20dp" android:topRightRadius="20dp" />
+                </shape>
+            </item>
+            <item>
+                <shape android:shape="rectangle">
+                    <stroke android:width="2dp" android:color="#E6FFFFFF" />
+                    <corners android:radius="22dp" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+    <item>
+        <layer-list>
+            <item>
+                <shape android:shape="rectangle">
+                    <gradient android:angle="270" android:startColor="#4D101418" android:endColor="#33101418" />
+                    <corners android:radius="22dp" />
+                </shape>
+            </item>
+            <item>
+                <shape android:shape="rectangle">
+                    <gradient android:angle="270" android:startColor="#38FFFFFF" android:centerColor="#14FFFFFF"
+                        android:endColor="#0DFFFFFF" />
+                    <corners android:radius="22dp" />
+                </shape>
+            </item>
+            <item android:bottom="36dp" android:left="1dp" android:right="1dp" android:top="1dp">
+                <shape android:shape="rectangle">
+                    <gradient android:angle="270" android:startColor="#33FFFFFF" android:endColor="#00FFFFFF" />
+                    <corners android:topLeftRadius="21dp" android:topRightRadius="21dp" />
+                </shape>
+            </item>
+            <item>
+                <shape android:shape="rectangle">
+                    <stroke android:width="1dp" android:color="#59FFFFFF" />
+                    <corners android:radius="22dp" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+</selector>

@@ -30,6 +30,14 @@
         android:layout_height="match_parent"
         android:alpha="0" />
 
+    <!-- my-tv fork: weather layer (rain, clouds, haze, sun, stars) over the wallpaper, under the UI. -->
+    <com.gathin.tvhome.WeatherView
+        android:id="@+id/weather"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone"
+        android:importantForAccessibility="no" />
+
     <!-- Race-weekend panel (a theme's race_calendar, see RaceWeekend): in the free space under the clock,
          shown only from shortly before a weekend's first session until the race is over. Updated once a
          minute with the clock, never animated. -->
@@ -403,6 +411,58 @@
                 android:scrollbars="none"
                 android:descendantFocusability="afterDescendants" />
         </FrameLayout>
+    </LinearLayout>
+
+    <!-- my-tv fork: "Continue watching" glass card, top right under the pills; shown with the dock. -->
+    <LinearLayout
+        android:id="@+id/continueCard"
+        android:layout_width="wrap_content"
+        android:layout_height="68dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="148dp"
+        android:layout_marginEnd="58dp"
+        android:background="@drawable/liquid_glass_card"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingEnd="22dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/continueBanner"
+            android:layout_width="86dp"
+            android:layout_height="48dp"
+            android:scaleType="fitCenter"
+            android:importantForAccessibility="no" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="14dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/continueTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@string/font_medium"
+                android:singleLine="true"
+                android:text="Continue watching"
+                android:textColor="#FFFFFFFF"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/continueMeta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:maxWidth="260dp"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:textColor="#BFFFFFFF"
+                android:textSize="12sp" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- The single floating glass highlight that springs between tiles. -->

@@ -191,6 +191,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private int wifiIcon;
     /** The pills have been filled in once; later resumes refresh them after the first frame. */
     private boolean pillsShown;
+
+    // ---- my-tv fork: weather layer and Continue watching card ----
+    private WeatherView weatherView;
+    private WeatherClient weatherClient;
+    private WeatherClient.Now weatherNow;
+    private View continueCard;
+    private String continuePkg = "";
+    private boolean continueAllowed;   // shown while focus is on the dock or the card/top bar
     private TextView shamsiDate;
     /** lunar_date: the lunisolar date under the date line, and the time zone it is computed for. */
     private TextView lunarDate;
@@ -897,6 +905,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return true;
         });
 
+        setUpMyTv();
+
         // Keep focus on the top bar at its ends and at the top: Android's focus finder would otherwise
         // jump to a tile far below when there is nothing in that direction.
         boolean rtlMenuBar = getResources().getBoolean(R.bool.rtl_menu_bar);
@@ -904,6 +914,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return true;
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                // my-tv fork: the Continue card sits between the pills and the dock.
+                if (continueShown()) { continueCard.requestFocus(); return true; }
                 // Back to the dock tile Up came from, not wherever the focus finder lands.
                 focusTile(singleRow ? lastFocused : lastFocused % COLUMNS);
                 return true;
@@ -1090,6 +1102,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        myTvResume();
         // A festival that started or ended while Home was in the background: rebuild with or without it.
         if (festive != festival.active(LocalDate.now())) {
             recreate();
@@ -1306,6 +1319,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        myTvPause();
         // No UP reaches a paused Home, so a vendor-key hold it saw go down would still open its app later.
         // Only Home's own share is dropped: a key service that saw the same DOWN keeps its hold.
         RemoteKeys.release(this);
@@ -1807,6 +1821,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     @Override
     public void onTileFocused(int position, View card) {
+        setContinueVisible(position < COLUMNS);   // my-tv fork
         lastFocused = position;
         lastFocusedKey = adapter.keyAt(position);
         // Focus restored before the first layout (cold start): the tile has no size yet, and the glass
@@ -2463,7 +2478,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     rtlAppGrid, keyCode == KeyEvent.KEYCODE_DPAD_LEFT);
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-            if (position < COLUMNS) return false;          // dock row: let focus move to the top bar
+            if (position < COLUMNS) {                      // dock row: let focus move to the top bar
+                if (continueShown()) { continueCard.requestFocus(); return true; }   // my-tv fork
+                return false;
+            }
             target = position - COLUMNS;
         } else {
             int lastRowStart = ((count - 1) / COLUMNS) * COLUMNS;
@@ -2671,6 +2689,155 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
     }
 
+    // ---- my-tv fork ------------------------------------------------------------------------------
+
+    private void setUpMyTv() {
+        weatherView = findViewById(R.id.weather);
+        continueCard = findViewById(R.id.continueCard);
+        String lat = getString(R.string.weather_latitude).trim();
+        String lon = getString(R.string.weather_longitude).trim();
+        if (!lat.isEmpty() && !lon.isEmpty()) {
+            weatherClient = new WeatherClient(this, lat, lon, now -> {
+                weatherNow = now;
+                applyWeather();
+                updateGreeting();
+            });
+            weatherNow = weatherClient.cached();
+            if (weatherNow != null) updateGreeting();
+            applyWeather();
+        }
+        continuePkg = getString(R.string.continue_package).trim();
+        continueAllowed = true;
+        View banner = findViewById(R.id.continueBanner);
+        banner.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, android.graphics.Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), 12 * density);
+            }
+        });
+        banner.setClipToOutline(true);
+        continueCard.setOnClickListener(v -> openContinueApp());
+        continueCard.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            switch (keyCode) {
+                case KeyEvent.KEYCODE_DPAD_UP:
+                    findViewById(R.id.btnSettings).requestFocus();
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    focusTile(singleRow ? lastFocused : lastFocused % COLUMNS);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        continueCard.setOnFocusChangeListener((v, focused) -> v.animate()
+                .scaleX(focused ? 1.06f : 1f).scaleY(focused ? 1.06f : 1f)
+                .setDuration(reducedMotion ? Motion.REDUCED_MS : 220)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(focused ? 1.6f : 0f)).start());
+        refreshContinueCard();
+    }
+
+    private void applyWeather() {
+        if (weatherView == null) return;
+        if (weatherNow == null) {
+            weatherView.setWeather(null, true, 0, reducedMotion);
+            return;
+        }
+        WeatherClient.Kind kind = weatherNow.kind;
+        boolean day = weatherNow.day;
+        // Preview any sky without waiting for it: settings put global tvhome_weather_preview RAIN (or RAIN_NIGHT);
+        // settings delete global tvhome_weather_preview goes back to the real weather.
+        String preview = android.provider.Settings.Global.getString(getContentResolver(), "tvhome_weather_preview");
+        if (preview != null && !preview.trim().isEmpty()) {
+            String pv = preview.trim().toUpperCase(java.util.Locale.ROOT);
+            day = !pv.endsWith("_NIGHT");
+            try {
+                kind = WeatherClient.Kind.valueOf(pv.replace("_NIGHT", ""));
+            } catch (IllegalArgumentException ignored) {
+                // unknown name: keep the real weather
+            }
+        }
+        weatherView.setWeather(kind, day, weatherNow.wind, reducedMotion || !animations);
+    }
+
+    private void myTvResume() {
+        applyWeather();
+        if (weatherClient != null) weatherClient.start();
+        if (weatherView != null) weatherView.start();
+        refreshContinueCard();
+    }
+
+    private void myTvPause() {
+        if (weatherClient != null) weatherClient.stop();
+        if (weatherView != null) weatherView.stop();
+    }
+
+    /** Fills the card from the app's banner and when Home last opened it; hides it when the app is missing. */
+    private void refreshContinueCard() {
+        if (continueCard == null) return;
+        if (continuePkg.isEmpty()) {
+            continueCard.setVisibility(View.GONE);
+            return;
+        }
+        PackageManager pm = getPackageManager();
+        try {
+            android.content.pm.ApplicationInfo ai = pm.getApplicationInfo(continuePkg, 0);
+            if (!ai.enabled) throw new PackageManager.NameNotFoundException();
+            android.graphics.drawable.Drawable art = pm.getApplicationBanner(ai);
+            if (art == null) art = pm.getApplicationIcon(ai);
+            ((ImageView) findViewById(R.id.continueBanner)).setImageDrawable(art);
+            String name = pm.getApplicationLabel(ai).toString();
+            long when = LastOpened.get(this, continuePkg);
+            ((TextView) findViewById(R.id.continueMeta)).setText(when > 0
+                    ? name + "  \u00B7  " + LastOpened.describe(this, when) : name + "  \u00B7  Live channels");
+            ((TextView) findViewById(R.id.continueTitle)).setText(when > 0 ? "Continue watching" : "Watch live TV");
+            setContinueVisible(continueAllowed);
+        } catch (PackageManager.NameNotFoundException e) {
+            continueCard.setVisibility(View.GONE);
+        }
+    }
+
+    private boolean continueShown() {
+        return continueCard != null && continueAllowed && continueCard.getVisibility() == View.VISIBLE;
+    }
+
+    /** Fades the card in with the dock and out while the grid below is in focus (the dock rises over it then). */
+    private void setContinueVisible(boolean show) {
+        continueAllowed = show;
+        if (continueCard == null || continuePkg.isEmpty()) return;
+        if (show && continueCard.getVisibility() != View.VISIBLE) {
+            continueCard.setAlpha(0f);
+            continueCard.setTranslationY(-12 * density);
+            continueCard.setVisibility(View.VISIBLE);
+        }
+        if (!show && continueCard.getVisibility() != View.VISIBLE) return;
+        continueCard.animate().cancel();
+        continueCard.animate().alpha(show ? 1f : 0f).translationY(show ? 0f : -12 * density)
+                .setDuration(reducedMotion || !animations ? 0 : 220)
+                .withEndAction(() -> {
+                    if (!continueAllowed) continueCard.setVisibility(View.GONE);
+                })
+                .start();
+    }
+
+    private void openContinueApp() {
+        Intent i = getPackageManager().getLeanbackLaunchIntentForPackage(continuePkg);
+        if (i == null) i = getPackageManager().getLaunchIntentForPackage(continuePkg);
+        if (i == null) return;
+        try {
+            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            LastOpened.record(this, continuePkg);
+            if (advancedEffects && !reducedMotion) {
+                overridePendingTransition(R.anim.app_open_enter, R.anim.app_open_exit);
+            }
+        } catch (android.content.ActivityNotFoundException ignored) {
+            // the app went away between the check and the press
+        }
+    }
+
     private void focusTile(int position) {
         libraryFocusPending = false;
         cancelPendingFocusScroll();
@@ -2770,8 +2937,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             greeting.setText(festiveGreeting);
             greeting.setTextColor(liftTowardsWhite(festival.accentColor(), 0.25f));
         } else {
-            greeting.setText(greetingName.isEmpty() ? getString(res)
-                    : getString(R.string.greeting_with_name, getString(res), greetingName));
+            String g = greetingName.isEmpty() ? getString(res)
+                    : getString(R.string.greeting_with_name, getString(res), greetingName);
+            // my-tv fork: "Good afternoon  ·  24°  Foggy"
+            if (weatherNow != null) {
+                g += "  \u00B7  " + weatherNow.temperature + "\u00B0  " + WeatherClient.label(weatherNow);
+            }
+            greeting.setText(g);
             greeting.setTextColor(greetingColor);
         }
         if (shamsi) shamsiDate.setText(Shamsi.today(getResources()));
