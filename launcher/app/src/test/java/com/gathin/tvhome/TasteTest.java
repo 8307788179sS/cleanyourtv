@@ -12,7 +12,38 @@ import java.util.List;
 public class TasteTest {
 
     private static Taste.Title t(String key, double rating, String... genres) {
-        return new Taste.Title(key, key, "2020", Arrays.asList(genres), rating, 50, "", "", "", "Netflix");
+        return s(key, rating, "Netflix", genres);
+    }
+
+    private static Taste.Title s(String key, double rating, String service, String... genres) {
+        return new Taste.Title(key, key, "2020", Arrays.asList(genres), rating, 50, "", "", "", service);
+    }
+
+    @Test
+    public void seedReshufflesButStaysPutWithinABoot() {
+        List<Taste.Title> all = new java.util.ArrayList<>();
+        for (int i = 0; i < 30; i++) all.add(t("movie:" + i, 7.0, "Drama"));
+        Taste taste = new Taste();
+        List<Taste.Title> plain = taste.rank(all);
+        taste.seed = 41;
+        List<Taste.Title> boot41 = taste.rank(all);
+        assertEquals(boot41, taste.rank(all));                  // same boot, same order
+        taste.seed = 42;
+        assertFalse(boot41.equals(taste.rank(all)));            // next boot, new order
+        assertFalse(plain.equals(boot41));
+        assertEquals(30, boot41.size());
+    }
+
+    @Test
+    public void spreadDealsEveryServiceIn() {
+        List<Taste.Title> ranked = Arrays.asList(s("a", 9, "Netflix"), s("b", 9, "Netflix"), s("c", 9, "Netflix"),
+                s("d", 9, "Netflix"), s("z", 6, "ZEE5"), s("y", 6, "SonyLIV"));
+        List<Taste.Title> out = Taste.spread(ranked);
+        assertEquals(6, out.size());
+        assertEquals("a", out.get(0).key);
+        assertEquals("ZEE5", out.get(1).service);               // ZEE5 makes the first four cards
+        assertEquals("SonyLIV", out.get(2).service);
+        assertEquals("b", out.get(3).key);
     }
 
     @Test

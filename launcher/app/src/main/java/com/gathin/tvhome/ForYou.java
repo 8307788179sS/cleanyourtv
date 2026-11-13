@@ -1,6 +1,11 @@
 package com.gathin.tvhome;
 
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.os.SystemClock;
+import android.provider.Settings;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Handler;
@@ -25,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * my-tv fork, For You: the catalogue from TMDb (region IN), limited to the owner's streaming services, cached on
@@ -35,16 +41,29 @@ final class ForYou {
 
     private static final String TAG = "TvHomeForYou";
     private static final long DAY_MS = 24 * 60 * 60 * 1000L;
-    /** The owner's services, as TMDb names them in India, and how the cards name them. */
-    static final String[][] SERVICES = {
-            {"Netflix", "Netflix"}, {"Amazon Prime Video", "Prime Video"}, {"JioHotstar", "JioHotstar"},
-            {"Sony Liv", "SonyLIV"}, {"Zee5", "ZEE5"}};
+    /**
+     * Services known by package: label on the cards, packages, and the TMDb provider names (normalised) that mean
+     * them. Any other installed app whose name matches a TMDb provider in India is picked up too (see services()).
+     */
+    static final String[][] KNOWN = {
+            {"ZEE5", "com.graymatrix.did", "zee5"},
+            {"SonyLIV", "com.sonyliv", "sonyliv"},
+            {"JioHotstar", "in.startv.hotstar,in.startv.hotstartvonly", "jiohotstar,hotstar,disneyplushotstar"},
+            {"Prime Video", "com.amazon.amazonvideo.livingroom,com.amazon.avod.thirdpartyclient", "amazonprimevideo,primevideo"},
+            {"Netflix", "com.netflix.ninja,com.netflix.mediaclient", "netflix"}};
+    private static final long RETRY_MS = 10 * 60 * 1000L;
+
     /** Hindi, English, Tamil, Telugu, Malayalam, Kannada. */
     private static final String LANGUAGES = "hi|en|ta|te|ml|kn";
 
     private static List<Taste.Title> catalog;
+    /** Card label to the package that opens it, saved with the catalogue. */
+    private static final Map<String, String> servicePkg = new HashMap<>();
+    /** The installed apps the cached catalogue was built for; a new install makes it stale. */
+    private static String catalogApps = "";
     private static Taste taste;
     private static boolean refreshing;
+    private static long lastFailure;
 
     private ForYou() {
     }
@@ -80,9 +99,15 @@ final class ForYou {
             File f = new File(dir(ctx), "catalog.json");
             if (f.isFile()) {
                 try {
-                    JSONArray a = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8))
-                            .getJSONArray("titles");
+                    JSONObject o = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+                    JSONArray a = o.getJSONArray("titles");
                     for (int i = 0; i < a.length(); i++) catalog.add(Taste.Title.fromJson(a.getJSONObject(i)));
+                    JSONObject svc = o.optJSONObject("svc");
+                    if (svc != null) for (java.util.Iterator<String> it = svc.keys(); it.hasNext(); ) {
+                        String k = it.next();
+                        servicePkg.put(k, svc.optString(k));
+                    }
+                    catalogApps = o.optString("apps", "");
                 } catch (Exception e) {
                     Log.w(TAG, "catalogue unreadable, will fetch again: " + e.getMessage());
                 }
@@ -96,18 +121,27 @@ final class ForYou {
         return f.isFile() ? f.lastModified() : 0;
     }
 
-    /** Fetches a new catalogue in the background if the cached one is a day old; onDone on the main thread. */
+    /**
+     * Fetches a new catalogue in the background when the cached one is a day old, or when the installed apps
+     * changed (an OTT app installed or removed gets its titles without waiting a day); onDone on the main thread.
+     */
     static void refreshIfStale(Context ctx, Runnable onDone) {
         Context app = ctx.getApplicationContext();
         String key = key(app, "tmdb");
         if (key.isEmpty() || refreshing) return;
-        if (System.currentTimeMillis() - catalogAt(app) < DAY_MS && !catalog(app).isEmpty()) return;
+        Map<String, String> apps = apps(app);
+        String sig = signature(apps);
+        boolean empty = catalog(app).isEmpty();
+        boolean old = System.currentTimeMillis() - catalogAt(app) >= DAY_MS;
+        if (!empty && !old && sig.equals(catalogApps)) return;
+        if (lastFailure != 0 && SystemClock.elapsedRealtime() - lastFailure < RETRY_MS) return;
         refreshing = true;
         Handler main = new Handler(Looper.getMainLooper());
         new Thread(() -> {
+            Map<String, String> svc = new LinkedHashMap<>();
             List<Taste.Title> fresh = null;
             try {
-                fresh = fetch(key);
+                fresh = fetch(key, apps, svc);
             } catch (Exception e) {
                 Log.w(TAG, "For You refresh failed, keeping the cache: " + e.getMessage());
             }
@@ -115,49 +149,152 @@ final class ForYou {
             main.post(() -> {
                 refreshing = false;
                 if (f != null && !f.isEmpty()) {
-                    save(app, f);
+                    lastFailure = 0;
+                    save(app, f, svc, sig);
                     synchronized (ForYou.class) {
                         catalog = f;
+                        servicePkg.clear();
+                        servicePkg.putAll(svc);
+                        catalogApps = sig;
                     }
                     onDone.run();
+                } else {
+                    lastFailure = SystemClock.elapsedRealtime();
                 }
             });
         }, "foryou").start();
     }
 
-    private static void save(Context ctx, List<Taste.Title> titles) {
+    private static void save(Context ctx, List<Taste.Title> titles, Map<String, String> svc, String apps) {
         try {
             JSONArray a = new JSONArray();
             for (Taste.Title t : titles) a.put(t.toJson());
-            write(new File(dir(ctx), "catalog.json"), new JSONObject().put("titles", a).toString());
+            write(new File(dir(ctx), "catalog.json"), new JSONObject().put("titles", a)
+                    .put("svc", new JSONObject(svc)).put("apps", apps).toString());
         } catch (Exception e) {
             Log.w(TAG, "could not save the catalogue: " + e.getMessage());
         }
     }
 
-    /** Network: provider ids, genre names, then the popular titles per service, movies and series. */
-    static List<Taste.Title> fetch(String key) throws Exception {
-        Map<String, Integer> ids = new LinkedHashMap<>();
-        JSONArray providers = get(key, "watch/providers/movie?watch_region=IN").getJSONArray("results");
-        for (String[] s : SERVICES) {
-            for (int i = 0; i < providers.length(); i++) {
-                JSONObject p = providers.getJSONObject(i);
-                if (p.optString("provider_name").equalsIgnoreCase(s[0])) ids.put(s[1], p.getInt("provider_id"));
+    // ---- installed apps ----
+
+    /** Launchable apps on the TV, package to label. Main thread, cheap. */
+    static Map<String, String> apps(Context ctx) {
+        PackageManager pm = ctx.getPackageManager();
+        Map<String, String> out = new TreeMap<>();
+        for (String cat : new String[] {Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER}) {
+            List<ResolveInfo> l;
+            try {
+                l = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(cat), 0);
+            } catch (RuntimeException e) {
+                continue;
+            }
+            for (ResolveInfo r : l) {
+                String p = r.activityInfo.packageName;
+                if (p.equals(ctx.getPackageName()) || out.containsKey(p)) continue;
+                CharSequence label = r.loadLabel(pm);
+                out.put(p, label == null ? p : label.toString());
             }
         }
+        return out;
+    }
+
+    static String signature(Map<String, String> apps) {
+        return Integer.toHexString(String.join(",", apps.keySet()).hashCode());
+    }
+
+    /**
+     * Which TMDb providers to fetch for the installed apps: provider id to card label, with card label to package
+     * into pkgOut. Known services match by package; any other app matches when its name is a TMDb provider name
+     * (or the start of one: "Apple TV" for "Apple TV Plus"), the shortest such name winning. Niche services come
+     * first, so a title on several services is shown under the smaller one.
+     */
+    static Map<Integer, String> services(Map<Integer, String> providers, Map<String, String> apps,
+                                         Map<String, String> pkgOut) {
+        Map<Integer, String> known = new LinkedHashMap<>();
+        Map<Integer, String> other = new LinkedHashMap<>();
+        java.util.Set<String> claimed = new java.util.HashSet<>();
+        for (String[] k : KNOWN) {
+            String pkg = null;
+            for (String p : k[1].split(",")) {
+                claimed.add(p);
+                if (pkg == null && apps.containsKey(p)) pkg = p;
+            }
+            if (pkg == null) continue;
+            for (String alias : k[2].split(",")) {
+                for (Map.Entry<Integer, String> e : providers.entrySet()) {
+                    if (norm(e.getValue()).equals(alias) && !known.containsKey(e.getKey())) {
+                        known.put(e.getKey(), k[0]);
+                        pkgOut.put(k[0], pkg);
+                    }
+                }
+            }
+        }
+        for (Map.Entry<String, String> app : apps.entrySet()) {
+            if (claimed.contains(app.getKey())) continue;
+            String label = norm(app.getValue());
+            if (label.length() < 3) continue;
+            Integer best = null;
+            for (Map.Entry<Integer, String> e : providers.entrySet()) {
+                String n = norm(e.getValue());
+                boolean hit = n.equals(label)
+                        || (label.length() >= 4 && n.startsWith(label) && n.length() - label.length() <= 4);
+                if (hit && !known.containsKey(e.getKey()) && !other.containsKey(e.getKey())
+                        && (best == null || n.length() < norm(providers.get(best)).length())) best = e.getKey();
+            }
+            if (best != null) {
+                other.put(best, app.getValue());
+                pkgOut.put(app.getValue(), app.getKey());
+            }
+        }
+        Map<Integer, String> out = new LinkedHashMap<>(other);
+        out.putAll(known);
+        return out;
+    }
+
+    /**
+     * Network: provider ids, genre names, then the popular titles per installed service, movies and series. A page
+     * that fails is skipped rather than losing the whole refresh; nothing fetched at all is an error.
+     */
+    static List<Taste.Title> fetch(String key, Map<String, String> apps, Map<String, String> pkgOut) throws Exception {
+        Map<Integer, String> providers = new LinkedHashMap<>();
+        for (String type : new String[] {"movie", "tv"}) {
+            try {
+                JSONArray r = get(key, "watch/providers/" + type + "?watch_region=IN").getJSONArray("results");
+                for (int i = 0; i < r.length(); i++) {
+                    JSONObject p = r.getJSONObject(i);
+                    providers.put(p.getInt("provider_id"), p.optString("provider_name"));
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "provider list (" + type + ") failed: " + e.getMessage());
+            }
+        }
+        if (providers.isEmpty()) throw new IOException("no provider list");
+        Map<Integer, String> ids = services(providers, apps, pkgOut);
+        Log.i(TAG, "For You services: " + ids.values());
         Map<Integer, String> genres = new HashMap<>();
         for (String type : new String[] {"movie", "tv"}) {
-            JSONArray g = get(key, "genre/" + type + "/list?language=en").getJSONArray("genres");
-            for (int i = 0; i < g.length(); i++) genres.put(g.getJSONObject(i).getInt("id"), g.getJSONObject(i).getString("name"));
+            try {
+                JSONArray g = get(key, "genre/" + type + "/list?language=en").getJSONArray("genres");
+                for (int i = 0; i < g.length(); i++) genres.put(g.getJSONObject(i).getInt("id"), g.getJSONObject(i).getString("name"));
+            } catch (Exception e) {
+                Log.w(TAG, "genres (" + type + ") failed: " + e.getMessage());
+            }
         }
         Map<String, Taste.Title> out = new LinkedHashMap<>();
-        for (Map.Entry<String, Integer> svc : ids.entrySet()) {
+        for (Map.Entry<Integer, String> svc : ids.entrySet()) {
             for (String type : new String[] {"movie", "tv"}) {
                 for (int page = 1; page <= 2; page++) {
-                    JSONArray r = get(key, "discover/" + type + "?watch_region=IN&with_watch_providers=" + svc.getValue()
-                            + "&with_watch_monetization_types=flatrate&with_original_language=" + LANGUAGES
-                            + "&sort_by=popularity.desc&vote_count.gte=20&include_adult=false&page=" + page)
-                            .getJSONArray("results");
+                    JSONArray r;
+                    try {
+                        r = get(key, "discover/" + type + "?watch_region=IN&with_watch_providers=" + svc.getKey()
+                                + "&with_watch_monetization_types=flatrate&with_original_language=" + LANGUAGES
+                                + "&sort_by=popularity.desc&vote_count.gte=20&include_adult=false&page=" + page)
+                                .getJSONArray("results");
+                    } catch (Exception e) {
+                        Log.w(TAG, svc.getValue() + " " + type + " page " + page + " failed: " + e.getMessage());
+                        continue;
+                    }
                     for (int i = 0; i < r.length(); i++) {
                         JSONObject o = r.getJSONObject(i);
                         String k = type + ":" + o.getInt("id");
@@ -173,7 +310,7 @@ final class ForYou {
                         out.put(k, new Taste.Title(k, o.optString(type.equals("movie") ? "title" : "name"),
                                 date.length() >= 4 ? date.substring(0, 4) : "", gs, o.optDouble("vote_average", 0),
                                 o.optDouble("popularity", 0), o.optString("overview", ""), o.optString("poster_path"),
-                                o.isNull("backdrop_path") ? "" : o.optString("backdrop_path"), svc.getKey()));
+                                o.isNull("backdrop_path") ? "" : o.optString("backdrop_path"), svc.getValue()));
                     }
                 }
             }
@@ -192,8 +329,18 @@ final class ForYou {
         }
     }
 
+    /** One GET, retried once: the TV's Wi-Fi drops the odd request. */
     private static JSONObject get(String key, String path) throws Exception {
-        String url = "https://api.themoviedb.org/3/" + path;
+        try {
+            return getOnce(key, path);
+        } catch (IOException e) {
+            Thread.sleep(1500);
+            return getOnce(key, path);
+        }
+    }
+
+    private static JSONObject getOnce(String key, String path) throws Exception {
+        String url = "https://api.themoviedb.org/3/" + path.replace("|", "%7C");
         HttpURLConnection c;
         if (key.length() > 40) {           // a v4 read access token
             c = (HttpURLConnection) new URL(url).openConnection();
@@ -242,7 +389,15 @@ final class ForYou {
             }
             taste = Taste.fromJson(s);
         }
+        taste.seed = bootSeed(ctx);
         return taste;
+    }
+
+    /** Different on every boot and the same all through one: Android's boot count, else the boot minute. */
+    static long bootSeed(Context ctx) {
+        int n = Settings.Global.getInt(ctx.getContentResolver(), Settings.Global.BOOT_COUNT, 0);
+        if (n > 0) return n;
+        return Math.max(1, (System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 60000);
     }
 
     static synchronized void saveTaste(Context ctx) {
@@ -254,14 +409,20 @@ final class ForYou {
         }
     }
 
-    /** Titles on the services the owner pays for: the Subscriptions add-on's names when it is installed. */
+    /**
+     * Titles on the services whose app is installed now (and, with the Subscriptions add-on, that the owner pays
+     * for). An uninstalled app's titles drop out at once; a new one's arrive with the next refresh.
+     */
     static List<Taste.Title> mine(Context ctx) {
         List<Taste.Title> all = catalog(ctx);
+        java.util.Set<String> installed = apps(ctx).keySet();
+        List<Taste.Title> here = new ArrayList<>();
+        for (Taste.Title t : all) if (installed.contains(pkg(t.service))) here.add(t);
         List<String> subs = subscribed(ctx);
-        if (subs.isEmpty()) return all;
+        if (subs.isEmpty()) return here;
         List<Taste.Title> out = new ArrayList<>();
-        for (Taste.Title t : all) if (subs.contains(norm(t.service))) out.add(t);
-        return out.isEmpty() ? all : out;
+        for (Taste.Title t : here) if (subs.contains(norm(t.service))) out.add(t);
+        return out.isEmpty() ? here : out;
     }
 
     private static List<String> subscribed(Context ctx) {
@@ -272,12 +433,12 @@ final class ForYou {
             int n = c.getColumnIndexOrThrow("name");
             while (c.moveToNext()) out.add(norm(c.getString(n)));
         } catch (RuntimeException ignored) {
-            // no add-on: every service in SERVICES
+            // no add-on: every installed service
         }
         return out;
     }
 
-    private static String norm(String s) {
+    static String norm(String s) {
         return s == null ? "" : s.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
@@ -295,14 +456,11 @@ final class ForYou {
         }
     }
 
-    static String pkg(String service) {
-        switch (service) {
-            case "Netflix": return "com.netflix.ninja";
-            case "Prime Video": return "com.amazon.amazonvideo.livingroom";
-            case "JioHotstar": return "in.startv.hotstar";
-            case "SonyLIV": return "com.sonyliv";
-            case "ZEE5": return "com.graymatrix.did";
-            default: return "";
-        }
+    /** The package that opens a card's service: from the catalogue, else the known table. */
+    static synchronized String pkg(String service) {
+        String p = servicePkg.get(service);
+        if (p != null && !p.isEmpty()) return p;
+        for (String[] k : KNOWN) if (k[0].equals(service)) return k[1].split(",")[0];
+        return "";
     }
 }

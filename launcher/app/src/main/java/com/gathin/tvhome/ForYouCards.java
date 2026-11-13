@@ -196,14 +196,14 @@ final class ForYouCards {
 
     /** Fills the cards from the cached catalogue and shows the row if it has anything; cheap, main thread. */
     void refresh() {
-        boolean haveTitles = ForYou.enabled(a) && !ForYou.catalog(a).isEmpty();
+        List<Taste.Title> mine = ForYou.enabled(a) ? ForYou.mine(a) : new java.util.ArrayList<>();
+        boolean haveTitles = !mine.isEmpty();
         forYou.setVisibility(haveTitles ? View.VISIBLE : View.GONE);
         swipe.setVisibility(haveTitles ? View.VISIBLE : View.GONE);
         jarvis.setVisibility(installed(JARVIS) ? View.VISIBLE : View.GONE);
         if (haveTitles) {
             Taste taste = ForYou.taste(a);
-            List<Taste.Title> mine = ForYou.mine(a);
-            List<Taste.Title> top = taste.rank(mine);
+            List<Taste.Title> top = Taste.spread(taste.rank(mine));
             for (int i = 0; i < 4; i++) {
                 Taste.Title t = i < top.size() ? top.get(i) : null;
                 Posters.load(posters[i], t == null ? "" : t.poster, false, px(78), px(117));

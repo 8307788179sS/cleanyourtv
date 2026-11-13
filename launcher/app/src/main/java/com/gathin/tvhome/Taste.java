@@ -119,21 +119,57 @@ final class Taste {
         return 0.35 * (t.rating / 10.0) + 0.25 * pop + 0.4 * taste + (liked.contains(t.key) ? 0.05 : 0);
     }
 
+    /**
+     * Shuffle seed: 0 keeps the plain ranking; any other value (ForYou passes the TV's boot count) adds a jitter
+     * per title that stays the same for one boot and changes on the next, so the cards reshuffle every boot while
+     * liked genres still lean to the front.
+     */
+    long seed;
+    static final double JITTER = 0.3;
+
+    double jitter(Title t) {
+        if (seed == 0) return 0;
+        long h = seed * 0x9E3779B97F4A7C15L ^ t.key.hashCode();
+        h ^= h >>> 33;
+        h *= 0xFF51AFD7ED558CCDL;
+        h ^= h >>> 33;
+        return JITTER * ((h >>> 11) / (double) (1L << 53));
+    }
+
     /** Every title not disliked, best first. */
     List<Title> rank(List<Title> all) {
         double max = 0;
         for (Title t : all) max = Math.max(max, t.popularity);
         final double m = max;
         List<Title> out = new ArrayList<>();
-        for (Title t : all) if (!disliked.contains(t.key)) out.add(t);
-        Collections.sort(out, (a, b) -> Double.compare(score(b, m), score(a, m)));
+        final Map<String, Double> s = new HashMap<>();
+        for (Title t : all) {
+            if (disliked.contains(t.key)) continue;
+            out.add(t);
+            s.put(t.key, score(t, m) + jitter(t));
+        }
+        Collections.sort(out, (a, b) -> Double.compare(s.get(b.key), s.get(a.key)));
+        return out;
+    }
+
+    /**
+     * A ranked list dealt out one service at a time (best of each service in turn), so every installed app gets
+     * cards instead of the most popular service filling them all. Order inside a service is kept.
+     */
+    static List<Title> spread(List<Title> ranked) {
+        Map<String, List<Title>> by = new java.util.LinkedHashMap<>();
+        for (Title t : ranked) by.computeIfAbsent(t.service, k -> new ArrayList<>()).add(t);
+        List<Title> out = new ArrayList<>(ranked.size());
+        for (int i = 0; out.size() < ranked.size(); i++) {
+            for (List<Title> l : by.values()) if (i < l.size()) out.add(l.get(i));
+        }
         return out;
     }
 
     /** Up to n titles to rate next: unrated, best ranked first, so a swipe session starts with likely hits. */
     List<Title> toRate(List<Title> all, int n) {
         List<Title> out = new ArrayList<>();
-        for (Title t : rank(all)) {
+        for (Title t : spread(rank(all))) {
             if (!rated(t)) out.add(t);
             if (out.size() >= n) break;
         }
