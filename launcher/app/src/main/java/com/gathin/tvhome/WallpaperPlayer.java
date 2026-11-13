@@ -46,6 +46,8 @@ final class WallpaperPlayer {
     private final int height;
     /** wallpaper_dim as an ARGB black, painted into each picture once instead of a full-screen shade view. */
     private final int dimColor;
+    /** How long the first picture fades in once decoded: 0 with animations off or reduced motion. */
+    private final long fadeMs;
     /** The picture on screen, released once the next one has been drawn. */
     private Bitmap current;
     private boolean active;
@@ -70,6 +72,7 @@ final class WallpaperPlayer {
         bitmapConfig = config.wallpaperTrueColor ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
         // The dim is painted into the picture (decode), so no full-screen shade layer is drawn on every frame.
         dimColor = config.wallpaperDim > 0 ? (config.wallpaperDim * 255 / 100) << 24 : 0;
+        fadeMs = config.animations && !config.reducedMotion ? 200 : 0;
         order = config.wallpaperOrder;
         preferences = context.getSharedPreferences("wallpaper_rotation", Context.MODE_PRIVATE);
         moods = config.wallpaperMoods;
@@ -99,33 +102,44 @@ final class WallpaperPlayer {
     }
 
     /**
-     * The picture Home opens with is decoded right here, on the main thread, as the single wallpaper always was:
-     * Home's first frame already has it instead of drawing the plain colour and the picture popping in later.
-     * Only the later changes of a rotation decode in the background.
+     * my-tv fork: the picture Home opens with decodes in the background too, and fades in over the plain colour once
+     * it is ready. Decoding it on the main thread, as upstream does so the first frame already has it, held Home's
+     * first frame back by 750-900 ms on the SCBC R4 (Realtek, Android 11): most of a 1.9 s cold start, and of Home
+     * coming up after boot. Off the main thread it runs alongside the rest of onCreate and onResume.
      */
     private void showFirst() {
         String previous = preferences.getString("image", "");
         List<File> playable = playable();
         File first = WallpaperRotation.find(playable, previous);
         if (first == null) first = WallpaperRotation.pick(playable, previous, order, random);
-        while (first != null) {
-            Bitmap bitmap = decode(first);
-            if (bitmap != null) {
+        if (first == null) return;
+        File picked = first;
+        loading = true;   // update() (Home's onResume) waits for this picture instead of decoding a second one
+        decoder.execute(() -> {
+            Bitmap bitmap = decode(picked);
+            root.post(() -> {
+                loading = false;
+                if (closed) {
+                    if (bitmap != null) bitmap.recycle();
+                    return;
+                }
+                if (bitmap == null) {
+                    files.remove(picked);   // unreadable or over 4K: try another, or keep the plain colour
+                    showFirst();
+                    return;
+                }
+                image.setAlpha(0f);
                 show(bitmap);
-                // The picture covers the whole screen: the root's plain colour under it is overdraw.
-                root.setBackground(null);
-                displayed = first.getName();
+                image.animate().alpha(1f).setDuration(fadeMs).start();
+                displayed = picked.getName();
                 showCaption(false);
                 if (!displayed.equals(previous)) {
                     preferences.edit().putString("image", displayed)
                             .putLong("changed", System.currentTimeMillis()).apply();
                 }
-                return;
-            }
-            files.remove(first);   // unreadable or over 4K: try another, or keep the plain colour
-            playable = playable();
-            first = WallpaperRotation.pick(playable, previous, order, random);
-        }
+                if (active) update();   // a rotation that fell due while the first picture decoded
+            });
+        });
     }
 
     void start() {
