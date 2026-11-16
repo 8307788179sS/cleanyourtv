@@ -168,6 +168,10 @@ public class ForYouActivity extends Activity {
 
     static void open(Context ctx, Taste.Title t) {
         String pkg = ForYou.pkg(t.service);
+        if (ForYou.STREMIO.equals(t.service) && ForYou.apps(ctx).containsKey(pkg)) {
+            openInStremio(ctx, pkg, t);
+            return;
+        }
         Intent i = pkg.isEmpty() ? null : ctx.getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
         if (i == null && !pkg.isEmpty()) i = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
         if (i == null) {
@@ -176,6 +180,27 @@ public class ForYouActivity extends Activity {
         }
         ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         Toast.makeText(ctx, t.service + " me \"" + t.name + "\" search kijiye", Toast.LENGTH_LONG).show();
+    }
+
+    /** Looks up the IMDb id off the main thread, then opens the title in Stremio (its stream list for a movie). */
+    private static void openInStremio(Context ctx, String pkg, Taste.Title t) {
+        Context app = ctx.getApplicationContext();
+        Toast.makeText(app, "Stremio me \"" + t.name + "\" khul raha hai…", Toast.LENGTH_SHORT).show();
+        Handler h = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            String uri = ForYou.stremioUri(app, t);
+            h.post(() -> {
+                Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri)).setPackage(pkg)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    app.startActivity(i);
+                } catch (RuntimeException e) {
+                    Intent l = app.getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+                    if (l == null) l = app.getPackageManager().getLaunchIntentForPackage(pkg);
+                    if (l != null) app.startActivity(l.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                }
+            });
+        }, "stremio-open").start();
     }
 
     private final class Row extends RecyclerView.Adapter<RecyclerView.ViewHolder> {

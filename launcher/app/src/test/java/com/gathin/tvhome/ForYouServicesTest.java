@@ -56,6 +56,20 @@ public class ForYouServicesTest {
     }
 
     @Test
+    public void youTubeAndStremioAreNotMatchedAsProviders() {
+        Map<Integer, String> p = providers();
+        p.put(192, "YouTube");
+        Map<String, String> apps = new HashMap<>();
+        apps.put("com.google.android.youtube.tv", "YouTube");
+        apps.put("com.stremio.one", "Stremio");
+        Map<Integer, String> ids = ForYou.services(p, apps, new HashMap<>());
+        assertTrue(ids.isEmpty());
+        assertEquals("com.stremio.one", ForYou.stremioPkg(apps));
+        assertTrue(ForYou.skipped("com.google.android.youtube.tvmusic"));
+        assertFalse(ForYou.skipped("com.stremio.one"));
+    }
+
+    @Test
     public void nicheServicesComeFirst() {
         Map<String, String> apps = new HashMap<>();
         apps.put("com.netflix.ninja", "Netflix");

@@ -53,6 +53,26 @@ final class ForYou {
             {"Netflix", "com.netflix.ninja,com.netflix.mediaclient", "netflix"}};
     private static final long RETRY_MS = 10 * 60 * 1000L;
 
+    /**
+     * Stremio is not a TMDb provider: it plays anything its add-ons find, so with Stremio installed For You also gets
+     * the popular Hindi and English titles, and Watch opens the title in Stremio itself (by its IMDb id).
+     */
+    static final String STREMIO = "Stremio";
+    static final String[] STREMIO_PKGS = {"com.stremio.one", "com.stremio.app"};
+
+    /** Bumped when what goes into the catalogue changes, so the cached one is fetched again at once. */
+    private static final String CATALOG_VERSION = "v2-stremio";
+
+    /** Apps that are never a For You service (YouTube matches TMDb's "YouTube" provider by name). */
+    static boolean skipped(String pkg) {
+        return pkg != null && pkg.toLowerCase(Locale.ROOT).contains("youtube");
+    }
+
+    static String stremioPkg(Map<String, String> apps) {
+        for (String p : STREMIO_PKGS) if (apps.containsKey(p)) return p;
+        return null;
+    }
+
     /** Hindi, English, Tamil, Telugu, Malayalam, Kannada. */
     private static final String LANGUAGES = "hi|en|ta|te|ml|kn";
 
@@ -200,7 +220,7 @@ final class ForYou {
     }
 
     static String signature(Map<String, String> apps) {
-        return Integer.toHexString(String.join(",", apps.keySet()).hashCode());
+        return CATALOG_VERSION + ":" + Integer.toHexString(String.join(",", apps.keySet()).hashCode());
     }
 
     /**
@@ -213,7 +233,7 @@ final class ForYou {
                                          Map<String, String> pkgOut) {
         Map<Integer, String> known = new LinkedHashMap<>();
         Map<Integer, String> other = new LinkedHashMap<>();
-        java.util.Set<String> claimed = new java.util.HashSet<>();
+        java.util.Set<String> claimed = new java.util.HashSet<>(java.util.Arrays.asList(STREMIO_PKGS));
         for (String[] k : KNOWN) {
             String pkg = null;
             for (String p : k[1].split(",")) {
@@ -231,7 +251,7 @@ final class ForYou {
             }
         }
         for (Map.Entry<String, String> app : apps.entrySet()) {
-            if (claimed.contains(app.getKey())) continue;
+            if (claimed.contains(app.getKey()) || skipped(app.getKey())) continue;
             String label = norm(app.getValue());
             if (label.length() < 3) continue;
             Integer best = null;
@@ -269,7 +289,8 @@ final class ForYou {
                 Log.w(TAG, "provider list (" + type + ") failed: " + e.getMessage());
             }
         }
-        if (providers.isEmpty()) throw new IOException("no provider list");
+        String stremio = stremioPkg(apps);
+        if (providers.isEmpty() && stremio == null) throw new IOException("no provider list");
         Map<Integer, String> ids = services(providers, apps, pkgOut);
         Log.i(TAG, "For You services: " + ids.values());
         Map<Integer, String> genres = new HashMap<>();
@@ -295,27 +316,73 @@ final class ForYou {
                         Log.w(TAG, svc.getValue() + " " + type + " page " + page + " failed: " + e.getMessage());
                         continue;
                     }
-                    for (int i = 0; i < r.length(); i++) {
-                        JSONObject o = r.getJSONObject(i);
-                        String k = type + ":" + o.getInt("id");
-                        if (out.containsKey(k) || o.optString("poster_path", "").isEmpty()
-                                || o.optString("poster_path").equals("null")) continue;
-                        List<String> gs = new ArrayList<>();
-                        JSONArray gi = o.optJSONArray("genre_ids");
-                        if (gi != null) for (int j = 0; j < gi.length(); j++) {
-                            String n = genres.get(gi.getInt(j));
-                            if (n != null) gs.add(shortGenre(n));
+                    addResults(r, type, svc.getValue(), genres, out);
+                }
+            }
+        }
+        if (stremio != null) {
+            // Stremio plays whatever its add-ons find: popular Hindi titles first, then English (and the South
+            // languages, which are mostly dubbed in Hindi too). A title another installed service has keeps that card.
+            pkgOut.put(STREMIO, stremio);
+            String[][] passes = {{"hi", "3"}, {"en|ta|te|ml|kn", "2"}};
+            for (String[] pass : passes) {
+                for (String type : new String[] {"movie", "tv"}) {
+                    for (int page = 1; page <= Integer.parseInt(pass[1]); page++) {
+                        try {
+                            JSONArray r = get(key, "discover/" + type + "?with_original_language=" + pass[0]
+                                    + "&sort_by=popularity.desc&vote_count.gte=50&include_adult=false&page=" + page)
+                                    .getJSONArray("results");
+                            addResults(r, type, STREMIO, genres, out);
+                        } catch (Exception e) {
+                            Log.w(TAG, "Stremio " + pass[0] + " " + type + " page " + page + " failed: " + e.getMessage());
                         }
-                        String date = o.optString(type.equals("movie") ? "release_date" : "first_air_date", "");
-                        out.put(k, new Taste.Title(k, o.optString(type.equals("movie") ? "title" : "name"),
-                                date.length() >= 4 ? date.substring(0, 4) : "", gs, o.optDouble("vote_average", 0),
-                                o.optDouble("popularity", 0), o.optString("overview", ""), o.optString("poster_path"),
-                                o.isNull("backdrop_path") ? "" : o.optString("backdrop_path"), svc.getValue()));
                     }
                 }
             }
         }
         return new ArrayList<>(out.values());
+    }
+
+    private static void addResults(JSONArray r, String type, String service, Map<Integer, String> genres,
+                                   Map<String, Taste.Title> out) throws Exception {
+        for (int i = 0; i < r.length(); i++) {
+            JSONObject o = r.getJSONObject(i);
+            String k = type + ":" + o.getInt("id");
+            if (out.containsKey(k) || o.optString("poster_path", "").isEmpty()
+                    || o.optString("poster_path").equals("null")) continue;
+            List<String> gs = new ArrayList<>();
+            JSONArray gi = o.optJSONArray("genre_ids");
+            if (gi != null) for (int j = 0; j < gi.length(); j++) {
+                String n = genres.get(gi.getInt(j));
+                if (n != null) gs.add(shortGenre(n));
+            }
+            String date = o.optString(type.equals("movie") ? "release_date" : "first_air_date", "");
+            out.put(k, new Taste.Title(k, o.optString(type.equals("movie") ? "title" : "name"),
+                    date.length() >= 4 ? date.substring(0, 4) : "", gs, o.optDouble("vote_average", 0),
+                    o.optDouble("popularity", 0), o.optString("overview", ""), o.optString("poster_path"),
+                    o.isNull("backdrop_path") ? "" : o.optString("backdrop_path"), service));
+        }
+    }
+
+    /**
+     * The Stremio link for a title: its detail page by IMDb id (a movie opens on its stream list, a series on its
+     * episodes), or Stremio's search when TMDb has no IMDb id. Network: call off the main thread.
+     */
+    static String stremioUri(Context ctx, Taste.Title t) {
+        String[] k = t.key.split(":", 2);
+        String key = key(ctx, "tmdb");
+        if (k.length == 2 && !key.isEmpty()) {
+            try {
+                String imdb = get(key, k[0] + "/" + k[1] + "/external_ids").optString("imdb_id", "");
+                if (imdb.startsWith("tt")) {
+                    return k[0].equals("movie") ? "stremio:///detail/movie/" + imdb + "/" + imdb
+                            : "stremio:///detail/series/" + imdb;
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "no IMDb id for " + t.key + ": " + e.getMessage());
+            }
+        }
+        return "stremio:///search?search=" + Uri.encode(t.name);
     }
 
     /** TV genres come as "Action & Adventure", "Sci-Fi & Fantasy": one word reads better on a card. */
@@ -417,7 +484,10 @@ final class ForYou {
         List<Taste.Title> all = catalog(ctx);
         java.util.Set<String> installed = apps(ctx).keySet();
         List<Taste.Title> here = new ArrayList<>();
-        for (Taste.Title t : all) if (installed.contains(pkg(t.service))) here.add(t);
+        for (Taste.Title t : all) {
+            String p = pkg(t.service);
+            if (installed.contains(p) && !skipped(p)) here.add(t);
+        }
         List<String> subs = subscribed(ctx);
         if (subs.isEmpty()) return here;
         List<Taste.Title> out = new ArrayList<>();
@@ -452,6 +522,7 @@ final class ForYou {
             case "JioHotstar": return 0xFF1F6FEB;
             case "SonyLIV": return 0xFFF2C230;
             case "ZEE5": return 0xFF8230C6;
+            case STREMIO: return 0xFF7B5BF5;
             default: return 0xFF555A66;
         }
     }
@@ -461,6 +532,7 @@ final class ForYou {
         String p = servicePkg.get(service);
         if (p != null && !p.isEmpty()) return p;
         for (String[] k : KNOWN) if (k[0].equals(service)) return k[1].split(",")[0];
+        if (STREMIO.equals(service)) return STREMIO_PKGS[0];
         return "";
     }
 }
