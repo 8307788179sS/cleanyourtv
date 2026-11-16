@@ -3,6 +3,7 @@ package com.gathin.tvhome;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Typeface;
@@ -14,10 +15,12 @@ import android.os.Looper;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -34,8 +37,10 @@ import java.util.Locale;
 
 /**
  * my-tv fork, For You full screen: a hero for the focused title over a soft backdrop (a tiny image stretched,
- * which blurs it for free), and rows below - top picks, then "Because you like <genre>". OK opens the title's
- * service app (TMDb gives no Netflix or Prime title ids, so it cannot open the title itself). Back returns Home.
+ * which blurs it for free), a filter bar (type, language, genre), then rows - top picks, then "Because you like
+ * <genre>". The order is reshuffled each time the screen opens, the rows have no length limit, and scrolling the
+ * top row near its end fetches the next page of titles, so the list never runs out. OK opens the title (in Stremio
+ * by its IMDb id, else the service's app). Back returns Home.
  */
 public class ForYouActivity extends Activity {
 
@@ -49,13 +54,25 @@ public class ForYouActivity extends Activity {
     /** The rows, top to bottom, for deterministic Up/Down: same screen column, next row. */
     private final List<RecyclerView> rowViews = new ArrayList<>();
 
+    private ScrollView scroll;
+    private LinearLayout rows;
+    private final List<TextView> chips = new ArrayList<>();
+    private List<Taste.Title> mine;
+    private Taste taste;
+    /** The top row: grows as more pages arrive. */
+    private Row topRow;
+    private TextView topHeader;
+
+    /** Filters: "" means any. Type "movie" or "tv"; language "hi", "en" or "south"; a genre name. */
+    private String fType = "", fLang = "", fGenre = "";
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         dp = getResources().getDisplayMetrics().density;
-        List<Taste.Title> mine = ForYou.mine(this);
-        Taste taste = ForYou.taste(this);
-        List<Taste.Title> ranked = taste.rank(mine);
+        ForYou.reshuffle();
+        mine = ForYou.mine(this);
+        taste = ForYou.taste(this);
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -81,7 +98,7 @@ public class ForYouActivity extends Activity {
         pill = text("", 13, Color.WHITE, R.string.font_medium);
         pill.setPadding(px(12), px(3), px(12), px(4));
         hero.addView(pill, wrap(10));
-        title = text("", 40, Color.WHITE, R.string.font_medium);
+        title = text("", 36, Color.WHITE, R.string.font_medium);
         title.setTypeface(title.getTypeface(), Typeface.BOLD);
         hero.addView(title, wrap(8));
         meta = text("", 17, 0xE6FFFFFF, R.string.font_regular);
@@ -90,57 +107,293 @@ public class ForYouActivity extends Activity {
         overview.setSingleLine(false);
         overview.setMaxLines(2);
         overview.setEllipsize(TextUtils.TruncateAt.END);
-        hero.addView(overview, wrap(10));
-        FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(px(530), ViewGroup.LayoutParams.WRAP_CONTENT);
-        hl.setMargins(px(64), px(40), 0, 0);
+        hero.addView(overview, wrap(8));
+        FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(px(560), ViewGroup.LayoutParams.WRAP_CONTENT);
+        hl.setMargins(px(64), px(30), 0, 0);
         root.addView(hero, hl);
 
-        // Rows.
-        ScrollView scroll = new ScrollView(this);
+        // Filter bar, then the rows.
+        scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipChildren(false);
-        LinearLayout rows = new LinearLayout(this);
+        rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
         rows.setPadding(px(64), 0, 0, px(40));
         rows.setClipChildren(false);
         scroll.addView(rows);
         FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT);
-        sl.topMargin = px(290);
+        sl.topMargin = px(250);
         root.addView(scroll, sl);
 
-        addRow(rows, "Top picks for you", ranked.subList(0, Math.min(20, ranked.size())));
-        for (String g : taste.topGenres(mine, 4)) {
-            List<Taste.Title> withGenre = new ArrayList<>();
-            for (Taste.Title t : ranked) if (t.genres.contains(g)) withGenre.add(t);
-            addRow(rows, "Because you like " + g + "  ·  " + withGenre.size(),
-                    withGenre.subList(0, Math.min(20, withGenre.size())));
-        }
-        if (ranked.isEmpty()) {
-            TextView none = text("Abhi koi title nahi. Internet aur TMDb key check kijiye, phir thodi der baad aaiye.",
-                    18, 0xB3FFFFFF, R.string.font_regular);
-            rows.addView(none);
-        }
+        rows.addView(filterBar(), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(root);
-        if (!ranked.isEmpty()) {
-            pending = ranked.get(0);
-            applyHero();
+        rebuild();
+        // Open on the first card, as before; Up from the first row reaches the filter bar.
+        rows.post(() -> {
+            if (!rowViews.isEmpty()) focusRow(0, 0);
+        });
+    }
+
+    /** Pages fetched in a row for a filter that shows nothing yet; stops a rare filter paging on forever. */
+    private int emptyPages;
+    private static final int MAX_EMPTY_PAGES = 5;
+
+    // ---- filters ----
+
+    private View filterBar() {
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setClipChildren(false);
+        hs.setClipToPadding(false);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(px(4), px(8), px(64), px(6));
+        bar.setClipChildren(false);
+        hs.addView(bar);
+
+        dropdown(bar, "Type", () -> java.util.Arrays.asList("", "movie", "tv"),
+                v -> v.isEmpty() ? "All" : v.equals("movie") ? "Movies" : "Series", () -> fType, v -> fType = v);
+        dropdown(bar, "Language", () -> java.util.Arrays.asList("", "hi", "en"), ForYouActivity::langLabel,
+                () -> fLang, v -> fLang = v);
+        dropdown(bar, "Genre", () -> {
+            List<String> gs = new ArrayList<>();
+            gs.add("");
+            gs.addAll(genres());
+            return gs;
+        }, v -> v.isEmpty() ? "All" : v, () -> fGenre, v -> fGenre = v);
+        gap(bar);
+        TextView reset = chipView("Reset");
+        reset.setTag((Runnable) () -> reset.setVisibility(
+                fType.isEmpty() && fLang.isEmpty() && fGenre.isEmpty() ? View.GONE : View.VISIBLE));
+        reset.setOnClickListener(v -> {
+            fType = "";
+            fLang = "";
+            fGenre = "";
+            emptyPages = 0;
+            rebuild();
+            focusChips();
+        });
+        addChip(bar, reset);
+        return hs;
+    }
+
+    /**
+     * A filter button that shows its choice ("Language: Hindi ▾"); OK opens the list of choices. The values are read
+     * when the list opens, so genres from pages loaded later are offered too.
+     */
+    private void dropdown(LinearLayout bar, String name, java.util.function.Supplier<List<String>> values,
+                          java.util.function.Function<String, String> label, java.util.function.Supplier<String> get,
+                          java.util.function.Consumer<String> set) {
+        TextView c = chipView("");
+        c.setTag((Runnable) () -> {
+            String v = get.get();
+            c.setText(name + ":  " + label.apply(v) + "  ▾");
+            c.setSelected(!v.isEmpty());
+        });
+        c.setOnClickListener(v -> {
+            List<String> vs = values.get();
+            String[] labels = new String[vs.size()];
+            for (int i = 0; i < vs.size(); i++) labels[i] = label.apply(vs.get(i));
+            new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(name)
+                    .setSingleChoiceItems(labels, Math.max(0, vs.indexOf(get.get())), (d, which) -> {
+                        set.accept(vs.get(which));
+                        d.dismiss();
+                        emptyPages = 0;
+                        rebuild();
+                    })
+                    .show();
+        });
+        addChip(bar, c);
+    }
+
+    /** The genres to offer: every genre in the catalogue, the most common first. */
+    private List<String> genres() {
+        java.util.Map<String, Integer> count = new java.util.HashMap<>();
+        for (Taste.Title t : mine) for (String g : t.genres) count.merge(g, 1, Integer::sum);
+        List<String> gs = new ArrayList<>(count.keySet());
+        gs.sort((a, b2) -> Integer.compare(count.get(b2), count.get(a)));
+        return gs;
+    }
+
+    private void gap(LinearLayout bar) {
+        View v = new View(this);
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(0x40FFFFFF);
+        v.setBackground(d);
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(px(1), px(22));
+        l.setMargins(px(6), 0, px(16), 0);
+        bar.addView(v, l);
+    }
+
+    private TextView chipView(String label) {
+        TextView c = text(label, 15, Color.WHITE, R.string.font_medium);
+        c.setFocusable(true);
+        c.setClickable(true);
+        c.setGravity(Gravity.CENTER);
+        c.setPadding(px(16), px(6), px(16), px(7));
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[] {android.R.attr.state_selected, android.R.attr.state_focused}, pillBg(0xFFFFFFFF, true));
+        bg.addState(new int[] {android.R.attr.state_selected}, pillBg(0xFFFFFFFF, false));
+        bg.addState(new int[] {android.R.attr.state_focused}, pillBg(0x55FFFFFF, true));
+        bg.addState(new int[] {}, pillBg(0x26FFFFFF, false));
+        c.setBackground(bg);
+        c.setTextColor(new ColorStateList(new int[][] {{android.R.attr.state_selected}, {}},
+                new int[] {0xFF111216, 0xFFFFFFFF}));
+        c.setOnFocusChangeListener((v, f) -> {
+            v.animate().scaleX(f ? 1.08f : 1f).scaleY(f ? 1.08f : 1f).setDuration(120).start();
+            if (f) scroll.smoothScrollTo(0, 0);
+        });
+        c.setOnKeyListener((v, code, e) -> {
+            if (code != KeyEvent.KEYCODE_DPAD_DOWN && code != KeyEvent.KEYCODE_DPAD_UP) return false;
+            if (e.getAction() == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_DPAD_DOWN) focusRow(0, 0);
+            return true;                                  // Up from the bar stays on it
+        });
+        return c;
+    }
+
+    private void addChip(LinearLayout bar, TextView c) {
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        l.rightMargin = px(10);
+        bar.addView(c, l);
+        chips.add(c);
+    }
+
+    private GradientDrawable pillBg(int colour, boolean ring) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(colour);
+        d.setCornerRadius(px(18));
+        if (ring) d.setStroke(px(2), 0xFFB9C8FF);
+        return d;
+    }
+
+    private boolean matches(Taste.Title t) {
+        if (!fType.isEmpty() && fType.equals("movie") != t.isMovie()) return false;
+        if (!fLang.isEmpty() && !t.lang.equals(fLang)) return false;
+        return fGenre.isEmpty() || t.genres.contains(fGenre);
+    }
+
+    private void updateTopHeader() {
+        if (topHeader != null && topRow != null) topHeader.setText(filterLabel() + "  ·  " + topRow.getItemCount());
+    }
+
+    private static String langLabel(String v) {
+        switch (v) {
+            case "hi": return "Hindi";
+            case "en": return "English";
+            default: return "All";
         }
     }
 
-    private void addRow(LinearLayout rows, String header, List<Taste.Title> titles) {
-        if (titles.isEmpty()) return;
-        TextView h = text(header, 17, Color.WHITE, R.string.font_medium);
-        rows.addView(h, wrap(18));
+    private List<Taste.Title> filtered(List<Taste.Title> ranked) {
+        List<Taste.Title> out = new ArrayList<>();
+        for (Taste.Title t : ranked) if (matches(t)) out.add(t);
+        return out;
+    }
+
+    private String filterLabel() {
+        List<String> parts = new ArrayList<>();
+        if (!fLang.isEmpty()) parts.add(langLabel(fLang));
+        if (!fType.isEmpty()) parts.add(fType.equals("movie") ? "Movies" : "Series");
+        if (!fGenre.isEmpty()) parts.add(fGenre);
+        return parts.isEmpty() ? "Top picks for you" : TextUtils.join("  ·  ", parts);
+    }
+
+    /** Rows for the current filter; the filter bar stays (and keeps focus). */
+    private void rebuild() {
+        for (TextView c : chips) ((Runnable) c.getTag()).run();
+        while (rows.getChildCount() > 1) rows.removeViewAt(1);
+        rowViews.clear();
+        topRow = null;
+        topHeader = null;
+
+        List<Taste.Title> ranked = filtered(taste.rank(mine));
+        if (ranked.isEmpty()) {
+            TextView none = text(mine.isEmpty()
+                            ? "Abhi koi title nahi. Internet aur TMDb key check kijiye, phir thodi der baad aaiye."
+                            : "Is filter mein abhi kuch nahi mila. Thodi der mein aur titles aayenge, ya filter badliye.",
+                    18, 0xB3FFFFFF, R.string.font_regular);
+            rows.addView(none, wrap(18));
+            if (emptyPages++ < MAX_EMPTY_PAGES) loadMore();
+            return;
+        }
+        emptyPages = 0;
+        topRow = addRow(filterLabel(), ranked, true);
+        if (fGenre.isEmpty()) {
+            for (String g : taste.topGenres(ranked, 4)) {
+                List<Taste.Title> withGenre = new ArrayList<>();
+                for (Taste.Title t : ranked) if (t.genres.contains(g)) withGenre.add(t);
+                addRow("Because you like " + g + "  ·  " + withGenre.size(), withGenre, false);
+            }
+        }
+        pending = ranked.get(0);
+        applyHero();
+        updateTopHeader();
+    }
+
+    /** The next page of titles: the ones that pass the filter join the end of the top row. */
+    private void loadMore() {
+        ForYou.more(this, added -> {
+            if (isFinishing() || isDestroyed() || added.isEmpty()) return;
+            mine.addAll(added);
+            if (topRow == null) {
+                rebuild();
+                return;
+            }
+            List<Taste.Title> fresh = filtered(taste.rank(added));
+            if (!fresh.isEmpty()) topRow.append(fresh);
+            updateTopHeader();
+        });
+    }
+
+    private Row addRow(String header, List<Taste.Title> titles, boolean top) {
+        TextView h = text(top ? header + "  ·  " + titles.size() : header, 17, Color.WHITE, R.string.font_medium);
+        rows.addView(h, wrap(14));
+        if (top) topHeader = h;
         RecyclerView rv = new RecyclerView(this);
         rv.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
         rv.setClipToPadding(false);
         rv.setClipChildren(false);
         rv.setPadding(px(4), px(8), px(64), px(8));
-        rv.setAdapter(new Row(titles));
+        Row adapter = new Row(new ArrayList<>(titles), top);
+        rv.setAdapter(adapter);
         rowViews.add(rv);
         rows.addView(rv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(176)));
+        return adapter;
     }
+
+    /** Focus a row at a screen column (0 = its first visible card). */
+    private void focusRow(int r, int col) {
+        if (r < 0 || r >= rowViews.size()) return;
+        RecyclerView to = rowViews.get(r);
+        LinearLayoutManager lmTo = (LinearLayoutManager) to.getLayoutManager();
+        int target = Math.min(to.getAdapter().getItemCount() - 1,
+                Math.max(0, lmTo.findFirstVisibleItemPosition()) + Math.max(0, col));
+        RecyclerView.ViewHolder vh = to.findViewHolderForAdapterPosition(target);
+        if (vh != null) vh.itemView.requestFocus();
+        else {
+            to.scrollToPosition(target);
+            to.post(() -> {
+                RecyclerView.ViewHolder h2 = to.findViewHolderForAdapterPosition(target);
+                if (h2 != null) h2.itemView.requestFocus();
+            });
+        }
+    }
+
+    private void focusChips() {
+        for (TextView c : chips) {
+            if (c.isSelected()) {
+                c.requestFocus();
+                return;
+            }
+        }
+        if (!chips.isEmpty()) chips.get(0).requestFocus();
+    }
+
+    // ---- hero ----
 
     /** Focus moves fast across a row; update the hero once it settles. */
     private void focus(Taste.Title t) {
@@ -165,6 +418,8 @@ public class ForYouActivity extends Activity {
         // A 96-pixel-wide backdrop stretched to the screen: blurred for the price of a thumbnail.
         Posters.load(backdrop, t.backdrop.isEmpty() ? t.poster : t.backdrop, true, 96, 54);
     }
+
+    // ---- opening a title ----
 
     static void open(Context ctx, Taste.Title t) {
         String pkg = ForYou.pkg(t.service);
@@ -203,11 +458,22 @@ public class ForYouActivity extends Activity {
         }, "stremio-open").start();
     }
 
+    // ---- rows ----
+
     private final class Row extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         private final List<Taste.Title> titles;
+        /** The top row asks for the next page when it is scrolled near its end. */
+        private final boolean top;
 
-        Row(List<Taste.Title> titles) {
+        Row(List<Taste.Title> titles, boolean top) {
             this.titles = titles;
+            this.top = top;
+        }
+
+        void append(List<Taste.Title> more) {
+            int from = titles.size();
+            titles.addAll(more);
+            notifyItemRangeInserted(from, more.size());
         }
 
         @NonNull
@@ -251,14 +517,13 @@ public class ForYouActivity extends Activity {
             RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(px(106), px(160));
             lp.rightMargin = px(14);
             cell.setLayoutParams(lp);
-            cell.setOnFocusChangeListener((v, f) -> v.animate().scaleX(f ? 1.06f : 1f).scaleY(f ? 1.06f : 1f)
-                    .setDuration(150).start());
             return new RecyclerView.ViewHolder(cell) { };
         }
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int pos) {
             Taste.Title t = titles.get(pos);
+            if (top && pos >= titles.size() - 10) main.post(ForYouActivity.this::loadMore);
             FrameLayout cell = (FrameLayout) h.itemView;
             Posters.load((ImageView) cell.getChildAt(0), t.poster, false, px(106), px(160));
             TextView badge = (TextView) cell.getChildAt(1);
@@ -270,26 +535,17 @@ public class ForYouActivity extends Activity {
             });
             cell.setOnClickListener(v -> open(ForYouActivity.this, t));
             cell.setOnKeyListener((v, code, e) -> {
-                if (code != android.view.KeyEvent.KEYCODE_DPAD_UP && code != android.view.KeyEvent.KEYCODE_DPAD_DOWN) return false;
-                if (e.getAction() != android.view.KeyEvent.ACTION_DOWN) return true;
+                if (code != KeyEvent.KEYCODE_DPAD_UP && code != KeyEvent.KEYCODE_DPAD_DOWN) return false;
+                if (e.getAction() != KeyEvent.ACTION_DOWN) return true;
                 RecyclerView from = (RecyclerView) v.getParent();
-                int r = rowViews.indexOf(from) + (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
-                if (r < 0 || r >= rowViews.size()) return true;          // no row above or below: stay
-                LinearLayoutManager lmFrom = (LinearLayoutManager) from.getLayoutManager();
-                int col = from.getChildAdapterPosition(v) - lmFrom.findFirstVisibleItemPosition();
-                RecyclerView to = rowViews.get(r);
-                LinearLayoutManager lmTo = (LinearLayoutManager) to.getLayoutManager();
-                int target = Math.min(to.getAdapter().getItemCount() - 1,
-                        Math.max(0, lmTo.findFirstVisibleItemPosition()) + Math.max(0, col));
-                RecyclerView.ViewHolder vh = to.findViewHolderForAdapterPosition(target);
-                if (vh != null) vh.itemView.requestFocus();
-                else {
-                    to.scrollToPosition(target);
-                    to.post(() -> {
-                        RecyclerView.ViewHolder h2 = to.findViewHolderForAdapterPosition(target);
-                        if (h2 != null) h2.itemView.requestFocus();
-                    });
+                int r = rowViews.indexOf(from) + (code == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
+                if (r < 0) {                                         // above the first row: the filter bar
+                    focusChips();
+                    return true;
                 }
+                if (r >= rowViews.size()) return true;              // no row below: stay
+                LinearLayoutManager lmFrom = (LinearLayoutManager) from.getLayoutManager();
+                focusRow(r, from.getChildAdapterPosition(v) - lmFrom.findFirstVisibleItemPosition());
                 return true;
             });
         }

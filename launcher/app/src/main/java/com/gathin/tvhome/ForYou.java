@@ -61,7 +61,7 @@ final class ForYou {
     static final String[] STREMIO_PKGS = {"com.stremio.one", "com.stremio.app"};
 
     /** Bumped when what goes into the catalogue changes, so the cached one is fetched again at once. */
-    private static final String CATALOG_VERSION = "v2-stremio";
+    private static final String CATALOG_VERSION = "v3-lang";
 
     /** Apps that are never a For You service (YouTube matches TMDb's "YouTube" provider by name). */
     static boolean skipped(String pkg) {
@@ -128,6 +128,12 @@ final class ForYou {
                         servicePkg.put(k, svc.optString(k));
                     }
                     catalogApps = o.optString("apps", "");
+                    pages = Math.max(FIRST_PAGES, o.optInt("pages", FIRST_PAGES));
+                    JSONObject ids = o.optJSONObject("ids");
+                    if (ids != null) for (java.util.Iterator<String> it = ids.keys(); it.hasNext(); ) {
+                        String k = it.next();
+                        fetchedIds.put(Integer.parseInt(k), ids.optString(k));
+                    }
                 } catch (Exception e) {
                     Log.w(TAG, "catalogue unreadable, will fetch again: " + e.getMessage());
                 }
@@ -170,13 +176,16 @@ final class ForYou {
                 refreshing = false;
                 if (f != null && !f.isEmpty()) {
                     lastFailure = 0;
-                    save(app, f, svc, sig);
                     synchronized (ForYou.class) {
                         catalog = f;
                         servicePkg.clear();
                         servicePkg.putAll(svc);
                         catalogApps = sig;
+                        pages = FIRST_PAGES;
+                        exhausted = false;
+                        moreFailedAt = 0;
                     }
+                    save(app, f, svc, sig);
                     onDone.run();
                 } else {
                     lastFailure = SystemClock.elapsedRealtime();
@@ -188,9 +197,15 @@ final class ForYou {
     private static void save(Context ctx, List<Taste.Title> titles, Map<String, String> svc, String apps) {
         try {
             JSONArray a = new JSONArray();
-            for (Taste.Title t : titles) a.put(t.toJson());
+            JSONObject ids = new JSONObject();
+            int p;
+            synchronized (ForYou.class) {
+                for (Taste.Title t : titles) a.put(t.toJson());
+                for (Map.Entry<Integer, String> e : fetchedIds.entrySet()) ids.put(String.valueOf(e.getKey()), e.getValue());
+                p = pages;
+            }
             write(new File(dir(ctx), "catalog.json"), new JSONObject().put("titles", a)
-                    .put("svc", new JSONObject(svc)).put("apps", apps).toString());
+                    .put("svc", new JSONObject(svc)).put("apps", apps).put("ids", ids).put("pages", p).toString());
         } catch (Exception e) {
             Log.w(TAG, "could not save the catalogue: " + e.getMessage());
         }
@@ -293,6 +308,35 @@ final class ForYou {
         if (providers.isEmpty() && stremio == null) throw new IOException("no provider list");
         Map<Integer, String> ids = services(providers, apps, pkgOut);
         Log.i(TAG, "For You services: " + ids.values());
+        if (stremio != null) pkgOut.put(STREMIO, stremio);
+        Map<Integer, String> genres = genres(key);
+        Map<String, Taste.Title> out = new LinkedHashMap<>();
+        for (int page = 1; page <= FIRST_PAGES; page++) fetchPage(key, ids, stremio != null, page, genres, out);
+        synchronized (ForYou.class) {
+            fetchedIds = ids;
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    /** Pages fetched up front; more arrive as For You is scrolled to the end (see more()). */
+    static final int FIRST_PAGES = 3;
+    /** TMDb serves at most 500 pages of a discover query. */
+    private static final int LAST_PAGE = 500;
+    /** Provider id to card label, for the next pages: from the last fetch, saved with the catalogue. */
+    private static Map<Integer, String> fetchedIds = new LinkedHashMap<>();
+    private static int pages = FIRST_PAGES;
+    private static boolean loadingMore;
+    private static boolean exhausted;
+    private static long moreFailedAt;
+    private static Map<Integer, String> genreNames;
+
+    private static synchronized Map<Integer, String> cachedGenres() {
+        return genreNames;
+    }
+
+    private static Map<Integer, String> genres(String key) {
+        Map<Integer, String> cached = cachedGenres();
+        if (cached != null && !cached.isEmpty()) return cached;
         Map<Integer, String> genres = new HashMap<>();
         for (String type : new String[] {"movie", "tv"}) {
             try {
@@ -302,45 +346,96 @@ final class ForYou {
                 Log.w(TAG, "genres (" + type + ") failed: " + e.getMessage());
             }
         }
-        Map<String, Taste.Title> out = new LinkedHashMap<>();
+        synchronized (ForYou.class) {
+            genreNames = genres;
+        }
+        return genres;
+    }
+
+    /**
+     * One page of every source: per installed service its popular movies and series, and with Stremio the popular
+     * Hindi titles, then English (and the South languages, which are mostly dubbed in Hindi too). A title another
+     * installed service has keeps that card. A request that fails is skipped.
+     */
+    static void fetchPage(String key, Map<Integer, String> ids, boolean stremio, int page, Map<Integer, String> genres,
+                          Map<String, Taste.Title> out) {
         for (Map.Entry<Integer, String> svc : ids.entrySet()) {
             for (String type : new String[] {"movie", "tv"}) {
-                for (int page = 1; page <= 2; page++) {
-                    JSONArray r;
-                    try {
-                        r = get(key, "discover/" + type + "?watch_region=IN&with_watch_providers=" + svc.getKey()
-                                + "&with_watch_monetization_types=flatrate&with_original_language=" + LANGUAGES
-                                + "&sort_by=popularity.desc&vote_count.gte=20&include_adult=false&page=" + page)
-                                .getJSONArray("results");
-                    } catch (Exception e) {
-                        Log.w(TAG, svc.getValue() + " " + type + " page " + page + " failed: " + e.getMessage());
-                        continue;
-                    }
+                try {
+                    JSONArray r = get(key, "discover/" + type + "?watch_region=IN&with_watch_providers=" + svc.getKey()
+                            + "&with_watch_monetization_types=flatrate&with_original_language=" + LANGUAGES
+                            + "&sort_by=popularity.desc&vote_count.gte=20&include_adult=false&page=" + page)
+                            .getJSONArray("results");
                     addResults(r, type, svc.getValue(), genres, out);
+                } catch (Exception e) {
+                    Log.w(TAG, svc.getValue() + " " + type + " page " + page + " failed: " + e.getMessage());
                 }
             }
         }
-        if (stremio != null) {
-            // Stremio plays whatever its add-ons find: popular Hindi titles first, then English (and the South
-            // languages, which are mostly dubbed in Hindi too). A title another installed service has keeps that card.
-            pkgOut.put(STREMIO, stremio);
-            String[][] passes = {{"hi", "3"}, {"en|ta|te|ml|kn", "2"}};
-            for (String[] pass : passes) {
-                for (String type : new String[] {"movie", "tv"}) {
-                    for (int page = 1; page <= Integer.parseInt(pass[1]); page++) {
-                        try {
-                            JSONArray r = get(key, "discover/" + type + "?with_original_language=" + pass[0]
-                                    + "&sort_by=popularity.desc&vote_count.gte=50&include_adult=false&page=" + page)
-                                    .getJSONArray("results");
-                            addResults(r, type, STREMIO, genres, out);
-                        } catch (Exception e) {
-                            Log.w(TAG, "Stremio " + pass[0] + " " + type + " page " + page + " failed: " + e.getMessage());
-                        }
+        if (!stremio) return;
+        for (String langs : new String[] {"hi", "en|ta|te|ml|kn"}) {
+            for (String type : new String[] {"movie", "tv"}) {
+                try {
+                    JSONArray r = get(key, "discover/" + type + "?with_original_language=" + langs
+                            + "&sort_by=popularity.desc&vote_count.gte=20&include_adult=false&page=" + page)
+                            .getJSONArray("results");
+                    addResults(r, type, STREMIO, genres, out);
+                } catch (Exception e) {
+                    Log.w(TAG, "Stremio " + langs + " " + type + " page " + page + " failed: " + e.getMessage());
+                }
+            }
+        }
+    }
+
+    /**
+     * The next page of every source, appended to the catalogue (and saved): For You calls it when a row is scrolled
+     * near its end, so the list never runs out. onDone gets the new titles on the main thread (empty: nothing more).
+     */
+    static void more(Context ctx, java.util.function.Consumer<List<Taste.Title>> onDone) {
+        Context app = ctx.getApplicationContext();
+        String key = key(app, "tmdb");
+        Map<Integer, String> ids;
+        int page;
+        boolean stremio;
+        synchronized (ForYou.class) {
+            if (key.isEmpty() || loadingMore || exhausted || refreshing) return;
+            if (moreFailedAt != 0 && SystemClock.elapsedRealtime() - moreFailedAt < 30_000) return;
+            loadingMore = true;
+            ids = new LinkedHashMap<>(fetchedIds);
+            page = pages + 1;
+            String sp = servicePkg.get(STREMIO);
+            stremio = sp != null && apps(app).containsKey(sp);
+        }
+        Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            Map<String, Taste.Title> out = new LinkedHashMap<>();
+            fetchPage(key, ids, stremio, page, genres(key), out);
+            main.post(() -> {
+                List<Taste.Title> added = new ArrayList<>();
+                synchronized (ForYou.class) {
+                    loadingMore = false;
+                    List<Taste.Title> all = catalog(app);
+                    java.util.Set<String> have = new java.util.HashSet<>();
+                    for (Taste.Title t : all) have.add(t.key);
+                    for (Taste.Title t : out.values()) if (have.add(t.key)) added.add(t);
+                    all.addAll(added);
+                    if (out.isEmpty()) {
+                        moreFailedAt = SystemClock.elapsedRealtime();   // offline, or past the last page
+                    } else {
+                        moreFailedAt = 0;
+                        pages = page;
                     }
+                    if (page >= LAST_PAGE) exhausted = true;
                 }
-            }
-        }
-        return new ArrayList<>(out.values());
+                if (!added.isEmpty()) {
+                    List<Taste.Title> all = catalog(app);
+                    Map<String, String> svc = new LinkedHashMap<>(servicePkg);
+                    String sig = catalogApps;
+                    new Thread(() -> save(app, all, svc, sig), "foryou-save").start();
+                }
+                onDone.accept(added);
+            });
+        }, "foryou-more").start();
     }
 
     private static void addResults(JSONArray r, String type, String service, Map<Integer, String> genres,
@@ -360,7 +455,8 @@ final class ForYou {
             out.put(k, new Taste.Title(k, o.optString(type.equals("movie") ? "title" : "name"),
                     date.length() >= 4 ? date.substring(0, 4) : "", gs, o.optDouble("vote_average", 0),
                     o.optDouble("popularity", 0), o.optString("overview", ""), o.optString("poster_path"),
-                    o.isNull("backdrop_path") ? "" : o.optString("backdrop_path"), service));
+                    o.isNull("backdrop_path") ? "" : o.optString("backdrop_path"), service,
+                    o.optString("original_language", "")));
         }
     }
 
@@ -369,21 +465,38 @@ final class ForYou {
      * episodes), or Stremio's search when TMDb has no IMDb id. Network: call off the main thread.
      */
     static String stremioUri(Context ctx, Taste.Title t) {
-        String[] k = t.key.split(":", 2);
-        String key = key(ctx, "tmdb");
-        if (k.length == 2 && !key.isEmpty()) {
-            try {
-                String imdb = get(key, k[0] + "/" + k[1] + "/external_ids").optString("imdb_id", "");
-                if (imdb.startsWith("tt")) {
-                    return k[0].equals("movie") ? "stremio:///detail/movie/" + imdb + "/" + imdb
-                            : "stremio:///detail/series/" + imdb;
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "no IMDb id for " + t.key + ": " + e.getMessage());
-            }
+        String imdb = imdbId(ctx, t);
+        if (imdb != null) {
+            return t.isMovie() ? "stremio:///detail/movie/" + imdb + "/" + imdb : "stremio:///detail/series/" + imdb;
         }
         return "stremio:///search?search=" + Uri.encode(t.name);
     }
+
+    /** Title key to IMDb id ("" for none), for this run. */
+    private static final Map<String, String> imdbIds = new HashMap<>();
+
+    /** The title's IMDb id from TMDb, remembered; null when it has none or TMDb did not answer. Network. */
+    static String imdbId(Context ctx, Taste.Title t) {
+        synchronized (ForYou.class) {
+            String known = imdbIds.get(t.key);
+            if (known != null) return known.isEmpty() ? null : known;
+        }
+        String[] k = t.key.split(":", 2);
+        String key = key(ctx, "tmdb");
+        if (k.length != 2 || key.isEmpty()) return null;
+        try {
+            String imdb = get(key, k[0] + "/" + k[1] + "/external_ids").optString("imdb_id", "");
+            String id = imdb.startsWith("tt") ? imdb : "";
+            synchronized (ForYou.class) {
+                imdbIds.put(t.key, id);
+            }
+            return id.isEmpty() ? null : id;
+        } catch (Exception e) {
+            Log.w(TAG, "no IMDb id for " + t.key + ": " + e.getMessage());
+            return null;
+        }
+    }
+
 
     /** TV genres come as "Action & Adventure", "Sci-Fi & Fantasy": one word reads better on a card. */
     static String shortGenre(String g) {
@@ -456,8 +569,16 @@ final class ForYou {
             }
             taste = Taste.fromJson(s);
         }
-        taste.seed = bootSeed(ctx);
+        if (shuffleSeed == 0) shuffleSeed = bootSeed(ctx);
+        taste.seed = shuffleSeed;
         return taste;
+    }
+
+    private static long shuffleSeed;
+
+    /** A new order for the cards: called each time Home comes back and each time For You opens. */
+    static synchronized void reshuffle() {
+        shuffleSeed = 1 + (new java.util.Random().nextLong() & Long.MAX_VALUE >>> 1);
     }
 
     /** Different on every boot and the same all through one: Android's boot count, else the boot minute. */

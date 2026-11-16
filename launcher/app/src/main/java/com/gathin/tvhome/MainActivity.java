@@ -3026,6 +3026,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (weatherView != null) weatherView.start();
         refreshContinueCard();
         if (fyCards != null) {
+            ForYou.reshuffle();
             fyCards.refresh();
             hero.setVisibility(fyCards.shown() ? View.INVISIBLE : View.VISIBLE);
             ForYou.refreshIfStale(this, () -> {

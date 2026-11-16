@@ -33,9 +33,16 @@ final class Taste {
         final String poster;       // TMDb path, e.g. /abc.jpg
         final String backdrop;
         final String service;      // "Netflix", "JioHotstar", ...
+        final String lang;         // TMDb original_language: "hi", "en", "ta", ... ("" when unknown)
 
         Title(String key, String name, String year, List<String> genres, double rating, double popularity,
               String overview, String poster, String backdrop, String service) {
+            this(key, name, year, genres, rating, popularity, overview, poster, backdrop, service, "");
+        }
+
+        Title(String key, String name, String year, List<String> genres, double rating, double popularity,
+              String overview, String poster, String backdrop, String service, String lang) {
+            this.lang = lang == null ? "" : lang;
             this.key = key;
             this.name = name;
             this.year = year;
@@ -51,7 +58,11 @@ final class Taste {
         JSONObject toJson() throws JSONException {
             return new JSONObject().put("k", key).put("n", name).put("y", year).put("g", new JSONArray(genres))
                     .put("r", rating).put("p", popularity).put("o", overview).put("po", poster)
-                    .put("b", backdrop).put("s", service);
+                    .put("b", backdrop).put("s", service).put("l", lang);
+        }
+
+        boolean isMovie() {
+            return key.startsWith("movie:");
         }
 
         static Title fromJson(JSONObject o) {
@@ -59,7 +70,8 @@ final class Taste {
             JSONArray a = o.optJSONArray("g");
             if (a != null) for (int i = 0; i < a.length(); i++) g.add(a.optString(i));
             return new Title(o.optString("k"), o.optString("n"), o.optString("y"), g, o.optDouble("r", 0),
-                    o.optDouble("p", 0), o.optString("o"), o.optString("po"), o.optString("b"), o.optString("s"));
+                    o.optDouble("p", 0), o.optString("o"), o.optString("po"), o.optString("b"), o.optString("s"),
+                    o.optString("l"));
         }
 
         /** "2019 · Crime · ★ 7.8" */
@@ -125,7 +137,7 @@ final class Taste {
      * liked genres still lean to the front.
      */
     long seed;
-    static final double JITTER = 0.3;
+    static final double JITTER = 0.6;
 
     double jitter(Title t) {
         if (seed == 0) return 0;
