@@ -196,6 +196,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     // ---- my-tv fork: weather layer and Continue watching card ----
     private WeatherView weatherView;
+    /** config.json wallpaper_effect (see Config). */
+    private String wallpaperEffect = "weather";
     private WeatherClient weatherClient;
     private WeatherClient.Now weatherNow;
     private View continueCard;
@@ -480,6 +482,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         density = getResources().getDisplayMetrics().density;
         // config.xml, overlaid by config.json from a pushed theme (see Config and tools/theme.sh).
         Config cfg = Config.load(this);
+        wallpaperEffect = cfg.wallpaperEffect;
         homeAppKeys = RemoteKeys.parseAppKeys(cfg.appKeys);
         clockFormat = cfg.clockFormat;
         ClockFormat.apply(getWindow().getDecorView(), clockFormat);
@@ -2997,8 +3000,45 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         refreshContinueCard();
     }
 
+    /** wallpaper_effect "daily": one sky per day of the year, in this order. */
+    private static final String[] DAILY_SKIES = {"clear", "clouds", "snow", "rain", "fog", "clear", "drizzle", "snow",
+            "cloudy", "thunder"};
+
+    /** A theme's fixed sky by name; null for weather, an unknown name, or none. */
+    private static WeatherClient.Kind fixedSky(String effect) {
+        switch (effect) {
+            case "sun": case "stars": case "clear": return WeatherClient.Kind.CLEAR;
+            case "clouds": return WeatherClient.Kind.PARTLY;
+            case "cloudy": return WeatherClient.Kind.CLOUDY;
+            case "fog": return WeatherClient.Kind.FOG;
+            case "drizzle": return WeatherClient.Kind.DRIZZLE;
+            case "rain": return WeatherClient.Kind.RAIN;
+            case "thunder": return WeatherClient.Kind.THUNDER;
+            case "snow": return WeatherClient.Kind.SNOW;
+            default: return null;
+        }
+    }
+
     private void applyWeather() {
         if (weatherView == null) return;
+        boolean still = reducedMotion || !animations;
+        // my-tv fork: a theme's wallpaper_effect picks the layer: none, a fixed sky, a sky per day, or the weather.
+        String effect = wallpaperEffect == null ? "weather" : wallpaperEffect;
+        if ("none".equals(effect)) {
+            weatherView.setWeather(null, true, 0, still);
+            return;
+        }
+        if ("daily".equals(effect)) {
+            effect = DAILY_SKIES[(java.time.LocalDate.now().getDayOfYear() - 1) % DAILY_SKIES.length];
+        }
+        WeatherClient.Kind fixed = fixedSky(effect);
+        if (fixed != null) {
+            int hour = java.time.LocalTime.now().getHour();
+            boolean realDay = weatherNow != null ? weatherNow.day : hour >= 6 && hour < 18;
+            boolean day = "sun".equals(effect) || (!"stars".equals(effect) && realDay);
+            weatherView.setWeather(fixed, day, weatherNow != null ? (float) weatherNow.wind : 6f, still);
+            return;
+        }
         if (weatherNow == null) {
             weatherView.setWeather(null, true, 0, reducedMotion);
             return;

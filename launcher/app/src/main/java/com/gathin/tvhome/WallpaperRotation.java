@@ -29,7 +29,8 @@ final class WallpaperRotation {
                     && (name.endsWith(".jpg") || name.endsWith(".jpeg")
                     || name.endsWith(".png") || name.endsWith(".webp"))) {
                 result.add(entry);
-                if (result.size() == 100) break;
+                // my-tv fork: 366, one picture for every day of a (leap) year; upstream stops at 100.
+                if (result.size() == 366) break;
             }
         }
         return result;

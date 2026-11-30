@@ -1,5 +1,8 @@
 package com.gathin.tvhome;
 
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
@@ -12,6 +15,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -63,6 +67,11 @@ final class WallpaperPlayer {
     private final String latitude, longitude;
     private LocalDate sunDay;
     private int[] sun;
+    /** my-tv fork, wallpaper_ken_burns: a slow zoom and pan over the picture; off with animations off or reduced motion. */
+    private final boolean kenBurns;
+    private ObjectAnimator drift;
+    /** my-tv fork, wallpaper_transition: ripple or fade between pictures; null for an instant swap. */
+    private final WallpaperTransition transition;
 
     WallpaperPlayer(Context context, FrameLayout root, Config config) {
         this.root = root;
@@ -72,8 +81,12 @@ final class WallpaperPlayer {
         bitmapConfig = config.wallpaperTrueColor ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
         // The dim is painted into the picture (decode), so no full-screen shade layer is drawn on every frame.
         dimColor = config.wallpaperDim > 0 ? (config.wallpaperDim * 255 / 100) << 24 : 0;
-        fadeMs = config.animations && !config.reducedMotion ? 200 : 0;
+        boolean motion = config.animations && !config.reducedMotion;
+        boolean transitions = motion && (WallpaperTransition.RIPPLE.equals(config.wallpaperTransition)
+                || WallpaperTransition.FADE.equals(config.wallpaperTransition));
+        fadeMs = !motion ? 0 : transitions ? 700 : 200;
         order = config.wallpaperOrder;
+        kenBurns = config.wallpaperKenBurns && config.animations && !config.reducedMotion;
         preferences = context.getSharedPreferences("wallpaper_rotation", Context.MODE_PRIVATE);
         moods = config.wallpaperMoods;
         latitude = moods.isEmpty() ? "" : context.getString(R.string.latitude);
@@ -94,8 +107,14 @@ final class WallpaperPlayer {
         names = config.wallpaperCaptions && config.wallpaperEnabled && !files.isEmpty()
                 ? WallpaperCaptions.read(files.get(0).getParentFile()) : Collections.emptyMap();
         caption = names.isEmpty() ? null : makeCaption(context, root);
-        if (config.wallpaperEnabled && !files.isEmpty()) {
+        boolean shown = config.wallpaperEnabled && !files.isEmpty();
+        transition = shown && transitions && files.size() > 1
+                ? new WallpaperTransition(context, config.wallpaperTransition, config.wallpaperTransitionMs) : null;
+        if (shown) {
             root.addView(image, 0, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            // Right above the picture and under everything else, so the ripple never covers the tiles or the clock.
+            if (transition != null) root.addView(transition, 1, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             showFirst();
         }
@@ -144,16 +163,55 @@ final class WallpaperPlayer {
 
     void start() {
         active = true;
+        if (drift != null && drift.isPaused()) drift.resume();
         update();
     }
 
     void stop() {
         active = false;
+        if (transition != null) transition.finish();
+        if (drift != null) drift.pause();   // no frames while Home is hidden
+    }
+
+    /**
+     * Ken Burns: from wherever the picture is now, it zooms towards 108% or 118% while it pans to the other side,
+     * over 40 s, then back. Starting from the current pose means a new picture (or the end of a ripple) never jumps.
+     * Every pose stays inside the margin its zoom leaves, so an edge never shows. It is the ImageView's scale and
+     * translation only: the GPU recomposes the same texture, nothing is decoded or redrawn.
+     */
+    private void startDrift() {
+        stopDrift();
+        float low = 1.08f, high = 1.18f;
+        float s0 = image.getScaleX(), x0 = image.getTranslationX(), y0 = image.getTranslationY();
+        float roomX = width * (low - 1f) / 2f * 0.9f, roomY = height * (low - 1f) / 2f * 0.9f;
+        float side = x0 > 0 ? -1 : x0 < 0 ? 1 : (random.nextBoolean() ? 1 : -1);
+        float x = side * roomX * (0.5f + random.nextFloat() * 0.5f);
+        float y = (random.nextFloat() * 2f - 1f) * roomY;
+        float to = s0 < (low + high) / 2f ? high - random.nextFloat() * 0.02f : low;
+        drift = ObjectAnimator.ofPropertyValuesHolder(image,
+                PropertyValuesHolder.ofFloat(View.SCALE_X, s0, to),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, s0, to),
+                PropertyValuesHolder.ofFloat(View.TRANSLATION_X, x0, x),
+                PropertyValuesHolder.ofFloat(View.TRANSLATION_Y, y0, y));
+        drift.setDuration(40_000);
+        drift.setRepeatCount(ValueAnimator.INFINITE);
+        drift.setRepeatMode(ValueAnimator.REVERSE);
+        drift.setInterpolator(new AccelerateDecelerateInterpolator());
+        drift.start();
+        if (!active) drift.pause();
+    }
+
+    private void stopDrift() {
+        if (drift == null) return;
+        drift.cancel();
+        drift = null;
     }
 
     /** Drops the wallpaper texture when Home is hidden and Android asks the process to free memory. */
     void releaseForMemoryPressure() {
         if (current == null) return;
+        if (transition != null) transition.finish();
+        stopDrift();
         image.setImageDrawable(null);
         // The renderer may still have a queued frame that references this hardware bitmap. Drop our references and
         // let Android reclaim its native buffer after rendering releases it instead of recycling it mid-frame.
@@ -176,6 +234,8 @@ final class WallpaperPlayer {
     void close() {
         active = false;
         closed = true;
+        if (transition != null) transition.finish();
+        stopDrift();
         decoder.shutdownNow();
     }
 
@@ -279,7 +339,23 @@ final class WallpaperPlayer {
         current = bitmap;
         // The wallpaper covers the whole root; avoid drawing the fallback colour under it.
         root.setBackground(null);
+        if (transition != null && active && old != null && old != bitmap) {
+            transition.finish();   // a ripple still playing ends first
+            // Both pictures hold the pose Ken Burns left the old one in while the ripple plays over it.
+            stopDrift();
+            transition.setScaleX(image.getScaleX());
+            transition.setScaleY(image.getScaleY());
+            transition.setTranslationX(image.getTranslationX());
+            transition.setTranslationY(image.getTranslationY());
+            image.setImageBitmap(bitmap);
+            transition.play(old, bitmap, () -> {
+                if (kenBurns && !closed) startDrift();
+                image.postDelayed(old::recycle, 500);
+            });
+            return;
+        }
         image.setImageBitmap(bitmap);
+        if (kenBurns) startDrift();   // each new picture drifts its own way
         if (old != null && old != bitmap) image.postDelayed(old::recycle, 500);
     }
 

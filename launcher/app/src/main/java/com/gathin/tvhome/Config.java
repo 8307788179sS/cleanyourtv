@@ -279,6 +279,18 @@ final class Config {
     final boolean clockWallpaper;
     /** How dark the clock screensaver's wallpaper is, 0 to 90 % (config.xml, clock_wallpaper_dim). */
     final int clockWallpaperDim;
+    /** my-tv fork: a slow zoom and pan over the wallpaper (config.json, wallpaper_ken_burns; off by default). */
+    boolean wallpaperKenBurns;
+    /**
+     * my-tv fork: the animated layer over the wallpaper (config.json, wallpaper_effect): {@code weather} (the default,
+     * follows the real weather), {@code none}, {@code daily} (a different sky each day) or one fixed sky: {@code sun},
+     * {@code stars}, {@code clouds}, {@code cloudy}, {@code fog}, {@code drizzle}, {@code rain}, {@code thunder}, {@code snow}.
+     */
+    String wallpaperEffect = "weather";
+    /** my-tv fork: how the next wallpaper comes in (config.json, wallpaper_transition): ripple, fade or none. */
+    String wallpaperTransition = "none";
+    /** my-tv fork: how long that transition plays (config.json, wallpaper_transition_ms, 600 to 6000). */
+    int wallpaperTransitionMs = 2200;
     /** The clock screensaver's coloured glow; false leaves the clock on plain black, e.g. for an OLED (config.xml, clock_glow). */
     final boolean clockGlow;
     /** Every app in the dock's row, which scrolls sideways, and no grid below it (config.xml, single_row); needs dock_row. */
@@ -722,7 +734,7 @@ final class Config {
         Festival festival = json == null ? Festival.NONE : Festival.parse(festivalName(json),
                 string(json, "festival_until", ""), string(json, "greeting", ""), string(json, "accent_color", ""));
 
-        return new Config(dock, fillDock, hidden, libraryApps, libraryExcludedApps, liveTv, liveTvAction, liveTvInputId, packageMap(launchActions), packageMap(appLabels),
+        Config config = new Config(dock, fillDock, hidden, libraryApps, libraryExcludedApps, liveTv, liveTvAction, liveTvInputId, packageMap(launchActions), packageMap(appLabels),
                 packageMap(appBanners), panelService, panelAction, panelExtra, coocaaSources, inputAction, inputSources, inputUriScheme, Math.max(1, columns),
                 Math.max(0, rowsBelow), animations, advancedEffects, shamsi, greetingName, moduleCards, reducedMotion, bootToLiveTv,
                 openOnStartChoice, dockTitle, dockRow, topMenu, launcherSettingsButton, reorderButton, showNetworkPill, showInputsPill,
@@ -738,6 +750,13 @@ final class Config {
                 dateBelowClock, vpnPill, locale, powerOnHomeAlways, inputsConnectedOnly, inputsCecStateOnly,
                 Math.max(0, Math.min(600, openOnStartNetworkWait)), openOnStartOnWake, iconOnlyVpn, clockFormat, backOpensClock, glowSnap,
                 settingsKeyClearTask);
+        if (json != null) {
+            config.wallpaperKenBurns = bool(json, "wallpaper_ken_burns", false);
+            config.wallpaperEffect = string(json, "wallpaper_effect", "weather").trim().toLowerCase(java.util.Locale.ROOT);
+            config.wallpaperTransition = string(json, "wallpaper_transition", "none").trim().toLowerCase(java.util.Locale.ROOT);
+            config.wallpaperTransitionMs = integer(json, "wallpaper_transition_ms", 2200, 600, 6000);
+        }
+        return config;
     }
 
     /**
