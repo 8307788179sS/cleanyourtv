@@ -77,7 +77,7 @@ final class WallpaperPlayer {
         this.root = root;
         backgroundColor = config.backgroundColor;
         files = new ArrayList<>(config.wallpapers);
-        interval = config.wallpaperRotationMinutes * 60_000L;
+        interval = config.wallpaperRotationMs;
         bitmapConfig = config.wallpaperTrueColor ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
         // The dim is painted into the picture (decode), so no full-screen shade layer is drawn on every frame.
         dimColor = config.wallpaperDim > 0 ? (config.wallpaperDim * 255 / 100) << 24 : 0;
@@ -165,9 +165,25 @@ final class WallpaperPlayer {
         active = true;
         if (drift != null && drift.isPaused()) drift.resume();
         update();
+        scheduleFastTick();
+    }
+
+    /**
+     * my-tv fork: Home's minute tick drives update(), so an interval under a minute (Wallpaper effects, 30 s) gets
+     * its own timer, only while Home is on screen.
+     */
+    private final Runnable fastTick = () -> {
+        update();
+        scheduleFastTick();
+    };
+
+    private void scheduleFastTick() {
+        root.removeCallbacks(fastTick);
+        if (active && !closed && interval > 0 && interval < 60_000L) root.postDelayed(fastTick, interval);
     }
 
     void stop() {
+        root.removeCallbacks(fastTick);
         active = false;
         if (transition != null) transition.finish();
         if (drift != null) drift.pause();   // no frames while Home is hidden
@@ -232,6 +248,7 @@ final class WallpaperPlayer {
     }
 
     void close() {
+        root.removeCallbacks(fastTick);
         active = false;
         closed = true;
         if (transition != null) transition.finish();

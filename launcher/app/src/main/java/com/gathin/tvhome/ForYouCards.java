@@ -200,7 +200,17 @@ final class ForYouCards {
         boolean haveTitles = !mine.isEmpty();
         forYou.setVisibility(haveTitles ? View.VISIBLE : View.GONE);
         swipe.setVisibility(haveTitles ? View.VISIBLE : View.GONE);
-        jarvis.setVisibility(installed(JARVIS) ? View.VISIBLE : View.GONE);
+        boolean hasJarvis = installed(JARVIS);
+        jarvis.setVisibility(hasJarvis ? View.VISIBLE : View.GONE);
+        // Without the Jarvis card, Swipe stretches to the row's end instead of leaving a gap.
+        LinearLayout.LayoutParams sp = (LinearLayout.LayoutParams) swipe.getLayoutParams();
+        int spWidth = hasJarvis ? px(196) : 0;
+        float spWeight = hasJarvis ? 0f : 1f;
+        if (sp.width != spWidth || sp.weight != spWeight) {
+            sp.width = spWidth;
+            sp.weight = spWeight;
+            swipe.setLayoutParams(sp);
+        }
         if (haveTitles) {
             Taste taste = ForYou.taste(a);
             List<Taste.Title> top = Taste.spread(taste.rank(mine));

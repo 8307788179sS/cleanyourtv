@@ -35,6 +35,20 @@ public final class LauncherSettingsActivity extends Activity {
     private static final String[] CLOCK_FORMATS = {"system", "12", "24"};
     private final TextView[] clockChoices = new TextView[CLOCK_FORMATS.length];
     private TextView wallpaperChoice;
+    private TextView wallpaperEffectsChoice;
+    // my-tv fork: Wallpaper effects menu values (config key value, label shown on the TV).
+    private static final String[] SKY_VALUES = {"weather", "none", "daily", "sun", "stars", "clouds", "cloudy",
+            "fog", "drizzle", "rain", "thunder", "snow"};
+    private static final String[] SKY_LABELS = {"Live weather", "Off", "Different sky every day", "Sun", "Stars",
+            "Clouds", "Cloudy", "Fog", "Drizzle", "Rain", "Thunder", "Snow"};
+    private static final String[] TRANSITION_VALUES = {"ripple", "fade", "none"};
+    private static final String[] TRANSITION_LABELS = {"Ripple", "Fade", "Instant"};
+    private static final int[] TRANSITION_MS = {1200, 2200, 3500, 5000};
+    private static final String[] TRANSITION_MS_LABELS = {"Fast (1.2 s)", "Normal (2.2 s)", "Slow (3.5 s)",
+            "Very slow (5 s)"};
+    private static final int[] ROTATION_SECONDS = {15, 30, 60, 120, 300, 900, 1800, 3600, 10800, 21600, 43200, 86400};
+    private static final String[] ROTATION_LABELS = {"15 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes",
+            "15 minutes", "30 minutes", "1 hour", "3 hours", "6 hours", "12 hours", "1 day"};
     private TextView animationsChoice;
     private TextView advancedChoice;
     private TextView followThemeChoice;
@@ -125,6 +139,8 @@ public final class LauncherSettingsActivity extends Activity {
         }
         wallpaperChoice = findViewById(R.id.wallpaperChoice);
         wallpaperChoice.setOnClickListener(v -> showWallpaperPicker());
+        wallpaperEffectsChoice = findViewById(R.id.wallpaperEffectsChoice);
+        wallpaperEffectsChoice.setOnClickListener(v -> showWallpaperEffects());
         animationsChoice = findViewById(R.id.animationsChoice);
         animationsChoice.setOnClickListener(v -> {
             animations = !animations;
@@ -157,7 +173,9 @@ public final class LauncherSettingsActivity extends Activity {
             if (!hasOnTvChoices()) return;
             choices.edit().remove("columns").remove(Config.ROWS_BELOW_DOCK_KEY).remove("animations")
                     .remove("advanced_effects").remove(Config.WALLPAPER_CHOICE_KEY)
-                    .remove(Config.DOCK_OPACITY_KEY).remove(Config.CLOCK_FORMAT_KEY).remove(OpenOnStart.KEY).commit();
+                    .remove(Config.DOCK_OPACITY_KEY).remove(Config.CLOCK_FORMAT_KEY).remove(OpenOnStart.KEY)
+                    .remove(Config.WP_KEN_BURNS_KEY).remove(Config.WP_EFFECT_KEY).remove(Config.WP_TRANSITION_KEY)
+                    .remove(Config.WP_TRANSITION_MS_KEY).remove(Config.WP_ROTATION_KEY).commit();
             Config current = Config.load(this);
             columns = current.columns;
             rowsBelowDock = current.rowsBelowDock;
@@ -217,6 +235,109 @@ public final class LauncherSettingsActivity extends Activity {
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
+    }
+
+    /**
+     * my-tv fork: Ken Burns, sky effect, change animation and its length, and how often the wallpaper changes.
+     * Each pick is saved on the TV and wins over the theme's config.json until "Use theme's settings".
+     */
+    private void showWallpaperEffects() {
+        Config c = Config.load(this);
+        String[] items = {
+                getString(R.string.wp_ken_burns, getString(c.wallpaperKenBurns ? R.string.on : R.string.off)),
+                getString(R.string.wp_sky, label(SKY_VALUES, SKY_LABELS, c.wallpaperEffect)),
+                getString(R.string.wp_transition, label(TRANSITION_VALUES, TRANSITION_LABELS, c.wallpaperTransition)),
+                getString(R.string.wp_transition_speed, msLabel(c.wallpaperTransitionMs)),
+                getString(R.string.wp_rotation, rotationLabel((int) (c.wallpaperRotationMs / 1000))),
+                getString(R.string.wp_reset)};
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.wp_effects_title)
+                .setItems(items, (dialog, which) -> {
+                    switch (which) {
+                        case 0:
+                            saveEffect(choices.edit().putBoolean(Config.WP_KEN_BURNS_KEY, !c.wallpaperKenBurns));
+                            break;
+                        case 1:
+                            pick(R.string.wp_effects_title, SKY_LABELS, indexOf(SKY_VALUES, c.wallpaperEffect),
+                                    i -> choices.edit().putString(Config.WP_EFFECT_KEY, SKY_VALUES[i]));
+                            break;
+                        case 2:
+                            pick(R.string.wp_effects_title, TRANSITION_LABELS,
+                                    indexOf(TRANSITION_VALUES, c.wallpaperTransition),
+                                    i -> choices.edit().putString(Config.WP_TRANSITION_KEY, TRANSITION_VALUES[i]));
+                            break;
+                        case 3:
+                            pick(R.string.wp_effects_title, TRANSITION_MS_LABELS, nearest(TRANSITION_MS,
+                                    c.wallpaperTransitionMs), i -> choices.edit().putInt(Config.WP_TRANSITION_MS_KEY,
+                                    TRANSITION_MS[i]));
+                            break;
+                        case 4:
+                            pick(R.string.wp_effects_title, ROTATION_LABELS, nearest(ROTATION_SECONDS,
+                                    (int) (c.wallpaperRotationMs / 1000)), i -> choices.edit().putInt(
+                                    Config.WP_ROTATION_KEY, ROTATION_SECONDS[i]));
+                            break;
+                        default:
+                            SharedPreferences.Editor e = choices.edit();
+                            for (String key : Config.WP_KEYS) e.remove(key);
+                            saveEffect(e);
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private interface Choice { SharedPreferences.Editor save(int index); }
+
+    private void pick(int title, String[] labels, int checked, Choice choice) {
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    saveEffect(choice.save(which));
+                })
+                .setNegativeButton(android.R.string.cancel, (dialog, which) -> showWallpaperEffects())
+                .show();
+    }
+
+    /** Saves one effect choice, lets Home rebuild, and shows the menu again with the new state. */
+    private void saveEffect(SharedPreferences.Editor editor) {
+        editor.commit();
+        changed();
+        refresh();
+        showWallpaperEffects();
+    }
+
+    private static String label(String[] values, String[] labels, String value) {
+        int i = indexOf(values, value);
+        return i < 0 ? value : labels[i];
+    }
+
+    private static int indexOf(String[] values, String value) {
+        for (int i = 0; i < values.length; i++) if (values[i].equals(value)) return i;
+        return -1;
+    }
+
+    private static int nearest(int[] values, int value) {
+        int best = 0;
+        for (int i = 1; i < values.length; i++)
+            if (Math.abs(values[i] - value) < Math.abs(values[best] - value)) best = i;
+        return best;
+    }
+
+    private static String msLabel(int ms) {
+        int i = indexOf(TRANSITION_MS, ms);
+        return i >= 0 ? TRANSITION_MS_LABELS[i] : String.format(java.util.Locale.ROOT, "%.1f s", ms / 1000f);
+    }
+
+    private static String rotationLabel(int seconds) {
+        if (seconds <= 0) return "Off";
+        int i = indexOf(ROTATION_SECONDS, seconds);
+        return i >= 0 ? ROTATION_LABELS[i] : seconds % 60 == 0 ? seconds / 60 + " minutes" : seconds + " seconds";
+    }
+
+    private static int indexOf(int[] values, int value) {
+        for (int i = 0; i < values.length; i++) if (values[i] == value) return i;
+        return -1;
     }
 
     /** Off, then every app with a TV entry point by name. Saved at once; it is read on the next boot. */
@@ -316,6 +437,11 @@ public final class LauncherSettingsActivity extends Activity {
                 "none".equals(wallpaperCurrent) ? getString(R.string.wallpaper_none)
                         : wallpaperCurrent != null ? wallpaperCurrent
                         : getString(R.string.wallpaper_theme_default)));
+        Config c = Config.load(this);
+        wallpaperEffectsChoice.setText(getString(R.string.wp_effects_state,
+                label(TRANSITION_VALUES, TRANSITION_LABELS, c.wallpaperTransition) + " · "
+                        + label(SKY_VALUES, SKY_LABELS, c.wallpaperEffect)
+                        + (c.wallpaperKenBurns ? " · Ken Burns" : "")));
         openOnStartChoice.setText(getString(R.string.open_on_start_state, openOnStartLabel()));
         followThemeChoice.setSelected(!hasOnTvChoices());
     }
@@ -324,7 +450,10 @@ public final class LauncherSettingsActivity extends Activity {
         return choices.contains("columns") || choices.contains(Config.ROWS_BELOW_DOCK_KEY)
                 || choices.contains("animations") || choices.contains("advanced_effects")
                 || choices.contains(Config.WALLPAPER_CHOICE_KEY) || choices.contains(Config.DOCK_OPACITY_KEY)
-                || choices.contains(Config.CLOCK_FORMAT_KEY) || choices.contains(OpenOnStart.KEY);
+                || choices.contains(Config.CLOCK_FORMAT_KEY) || choices.contains(OpenOnStart.KEY)
+                || choices.contains(Config.WP_EFFECT_KEY) || choices.contains(Config.WP_TRANSITION_KEY)
+                || choices.contains(Config.WP_KEN_BURNS_KEY) || choices.contains(Config.WP_TRANSITION_MS_KEY)
+                || choices.contains(Config.WP_ROTATION_KEY);
     }
 
     private void open(Intent intent) {

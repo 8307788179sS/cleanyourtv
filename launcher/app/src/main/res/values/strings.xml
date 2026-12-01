@@ -65,6 +65,15 @@
     <string name="dock_opacity_label">Dock band opacity</string>
     <string name="wallpaper_label">Wallpaper</string>
     <string name="wallpaper_state">Wallpaper: %1$s</string>
+    <!-- my-tv fork: on-TV wallpaper animation choices (English only). -->
+    <string name="wp_effects_state" translatable="false">Wallpaper effects: %1$s</string>
+    <string name="wp_effects_title" translatable="false">Wallpaper effects</string>
+    <string name="wp_ken_burns" translatable="false">Zoom &amp; pan (Ken Burns): %1$s</string>
+    <string name="wp_sky" translatable="false">Sky effect: %1$s</string>
+    <string name="wp_transition" translatable="false">Change animation: %1$s</string>
+    <string name="wp_transition_speed" translatable="false">Animation length: %1$s</string>
+    <string name="wp_rotation" translatable="false">Next wallpaper every: %1$s</string>
+    <string name="wp_reset" translatable="false">Use theme\'s settings</string>
     <string name="wallpaper_none">None</string>
     <string name="wallpaper_applied">Wallpaper changed</string>
     <string name="wallpaper_theme_default">Theme default</string>

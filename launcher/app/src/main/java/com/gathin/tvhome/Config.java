@@ -44,6 +44,13 @@ final class Config {
     static final String WALLPAPER_CHOICE_KEY = "wallpaper_choice";
     static final String DOCK_OPACITY_KEY = "dock_opacity";
     static final String CLOCK_FORMAT_KEY = "clock_format";
+    /** my-tv fork: on-TV overrides for the wallpaper animation (Launcher settings, Wallpaper effects). */
+    static final String WP_KEN_BURNS_KEY = "wp_ken_burns";
+    static final String WP_EFFECT_KEY = "wp_effect";
+    static final String WP_TRANSITION_KEY = "wp_transition";
+    static final String WP_TRANSITION_MS_KEY = "wp_transition_ms";
+    static final String WP_ROTATION_KEY = "wp_rotation_seconds";
+    static final String[] WP_KEYS = {WP_KEN_BURNS_KEY, WP_EFFECT_KEY, WP_TRANSITION_KEY, WP_TRANSITION_MS_KEY, WP_ROTATION_KEY};
     /**
      * Counts the changes made in Launcher settings. Home remembers the count it was built with and rebuilds on
      * resume when it differs, however the settings were left (see MainActivity#onResume).
@@ -291,6 +298,8 @@ final class Config {
     String wallpaperTransition = "none";
     /** my-tv fork: how long that transition plays (config.json, wallpaper_transition_ms, 600 to 6000). */
     int wallpaperTransitionMs = 2200;
+    /** my-tv fork: the exact rotation interval in ms (an on-TV pick can be 30 s); 0 means no rotation. */
+    long wallpaperRotationMs;
     /** The clock screensaver's coloured glow; false leaves the clock on plain black, e.g. for an OLED (config.xml, clock_glow). */
     final boolean clockGlow;
     /** Every app in the dock's row, which scrolls sideways, and no grid below it (config.xml, single_row); needs dock_row. */
@@ -705,6 +714,11 @@ final class Config {
         boolean wallpaperEnabled = json == null || bool(json, "wallpaper", true);
         if (!wallpaperEnabled) wallpaper = null;
         int rotationMinutes = json == null ? 0 : integer(json, "wallpaper_rotation_minutes", 0, 0, 1440);
+        // my-tv fork: an on-TV pick is in seconds (30 s up to a day); the minute count only has to be above 0
+        // for the collection to load, and wallpaperRotationMs carries the exact interval.
+        int chosenRotationSeconds = choices.getInt(WP_ROTATION_KEY, -1);
+        if (chosenRotationSeconds < 10 || chosenRotationSeconds > 86_400) chosenRotationSeconds = -1;
+        if (chosenRotationSeconds > 0) rotationMinutes = Math.max(1, Math.min(1440, (chosenRotationSeconds + 59) / 60));
         int wallpaperDim = json == null ? 0 : integer(json, "wallpaper_dim", 0, 0, 90);
         int dockOpacity = json == null ? 100 : integer(json, "dock_opacity", 100, 30, 100);
         dockOpacity = chosenDockOpacity(choices.getInt(DOCK_OPACITY_KEY, -1), dockOpacity);
@@ -756,6 +770,13 @@ final class Config {
             config.wallpaperTransition = string(json, "wallpaper_transition", "none").trim().toLowerCase(java.util.Locale.ROOT);
             config.wallpaperTransitionMs = integer(json, "wallpaper_transition_ms", 2200, 600, 6000);
         }
+        config.wallpaperRotationMs = chosenRotationSeconds > 0 ? chosenRotationSeconds * 1000L : rotationMinutes * 60_000L;
+        // my-tv fork: what was picked on the TV wins over the theme.
+        if (choices.contains(WP_KEN_BURNS_KEY)) config.wallpaperKenBurns = choices.getBoolean(WP_KEN_BURNS_KEY, false);
+        config.wallpaperEffect = choices.getString(WP_EFFECT_KEY, config.wallpaperEffect);
+        config.wallpaperTransition = choices.getString(WP_TRANSITION_KEY, config.wallpaperTransition);
+        int chosenMs = choices.getInt(WP_TRANSITION_MS_KEY, -1);
+        if (chosenMs >= 600 && chosenMs <= 6000) config.wallpaperTransitionMs = chosenMs;
         return config;
     }
 
@@ -803,9 +824,11 @@ final class Config {
                     .remove(DOCK_OPACITY_KEY).remove(CLOCK_FORMAT_KEY);
             editor.putString(THEME_SIGNATURE_KEY, signature).commit();
         } else if (!seen.equals(signature)) {
-            choices.edit().remove("columns").remove("animations").remove("advanced_effects")
+            SharedPreferences.Editor editor = choices.edit().remove("columns").remove("animations").remove("advanced_effects")
                     .remove(ROWS_BELOW_DOCK_KEY).remove(WALLPAPER_CHOICE_KEY).remove(DOCK_OPACITY_KEY)
-                    .remove(CLOCK_FORMAT_KEY).putString(THEME_SIGNATURE_KEY, signature).commit();
+                    .remove(CLOCK_FORMAT_KEY);
+            for (String key : WP_KEYS) editor.remove(key);   // a new theme brings its own wallpaper effects
+            editor.putString(THEME_SIGNATURE_KEY, signature).commit();
         }
     }
 
